@@ -55,6 +55,15 @@ they can verify what it does. Flag any of the following.
   look alive.
 - **The two sides upgrade independently.** An installed Agent cannot be forced
   to update, so changes must tolerate a Server older or newer than this build.
+- **The Agent knows nothing about any one Plugin.** What a Plugin's software
+  does, prints or keeps on disk is that Plugin's to know. Agent code that
+  decides anything by a Plugin's id, or by recognizing its output, its commands
+  or its files, is a finding, and so is moving a Plugin's lines from one stream
+  to the other: the Agent records stdout and stderr as it received them. What
+  one Plugin needs is built in that Plugin, or as a rule of the contract that
+  every Plugin can follow. A Plugin anyone writes then works like a first-party
+  one, and a change in the software it drives needs no Agent update, which
+  nobody can force. Naming a Plugin in a comment or as an example is fine.
 - **Reinstall reconciles, never duplicates.** One host runs one Agent, keyed by
   a stable instance ID, and every install step must be safe to interrupt.
 - **CLI contract.** Output on stdout for a person, errors on stderr, non-zero
