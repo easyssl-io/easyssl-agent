@@ -3,6 +3,12 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.6
+
+Built against `easyssl-contract` 0.2.4, whose masking of private keys replaces
+the Agent's own copy. The text left in place of a key no longer names the Agent,
+since the Server now applies the same masking.
+
 ## 0.2.5
 
 Built against `easyssl-contract` 0.2.3. A command's help runs without root
