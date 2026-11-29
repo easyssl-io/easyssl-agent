@@ -24,10 +24,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/easyssl-io/easyssl-contract/redact"
 )
 
 // TraceEnv is the variable naming the file the literal bytes go to. Empty, or
@@ -111,14 +112,14 @@ func Record(logger *slog.Logger, ex Exchange) {
 	}
 	attrs = append(attrs, ex.Attrs...)
 	if len(ex.Stdin) > 0 {
-		attrs = append(attrs, "stdin", RedactPrivateKeys(string(ex.Stdin)))
+		attrs = append(attrs, "stdin", redact.PrivateKeys(string(ex.Stdin)))
 	}
 	if len(ex.Stdout) > 0 {
-		attrs = append(attrs, "stdout", RedactPrivateKeys(string(ex.Stdout)))
+		attrs = append(attrs, "stdout", redact.PrivateKeys(string(ex.Stdout)))
 	}
 	// Not truncated: that is what would hide the line explaining a failure.
 	if len(ex.Stderr) > 0 {
-		attrs = append(attrs, "stderr", RedactPrivateKeys(string(ex.Stderr)))
+		attrs = append(attrs, "stderr", redact.PrivateKeys(string(ex.Stderr)))
 	}
 	if ex.Err != nil {
 		attrs = append(attrs, "err", ex.Err)
@@ -182,93 +183,6 @@ func writeTrace(logger *slog.Logger, ex Exchange) {
 	if ex.Err != nil {
 		fmt.Fprintf(traceFile, "err: %v\n", ex.Err)
 	}
-}
-
-// privateKeyBlock matches a PEM private key however it is framed. The body is
-// `[\s\S]` rather than `.` so it spans real newlines, and the same match covers
-// a key echoed inside JSON, where the newlines are two-character `\n` escapes
-// and the whole block is one line.
-var privateKeyBlock = regexp.MustCompile(
-	`(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----)([\s\S]*?)(-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)`)
-
-// keyBegin and keyEnd locate the markers on their own, for the case below where
-// a key has no end marker left.
-var (
-	keyBegin = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
-	keyEnd   = regexp.MustCompile(`-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
-)
-
-// KeyPlaceholder stands in for what was removed, and says who removed it so a
-// reader does not go looking for a truncated file.
-//
-// It carries no newline of its own, and that is load-bearing. Most of what
-// passes through here is a JSON document with the key inside a string value,
-// and a real newline there makes the document unparseable, so the debug log
-// stops being something `jq` can read. The markers on either side already
-// show where the key was.
-const KeyPlaceholder = " ****** private key redacted by the easySSL Agent ****** "
-
-// RedactPrivateKeys masks the body of any PEM private key in text.
-//
-// It guards two exposures with one rule. A Plugin is arbitrary code and
-// receives the key on its stdin, so one that echoes its request, or prints the
-// file it was handed, puts the key in its output; reporting that verbatim would
-// store a usable private key in the Server's database and show it in the web
-// console, which the design otherwise avoids by never sending a key over the
-// wire. And the debug log passes the request itself through here, where the key
-// is the payload.
-//
-// The markers are kept so the redaction is visible rather than looking like a
-// Plugin that said nothing.
-func RedactPrivateKeys(s string) string {
-	s = privateKeyBlock.ReplaceAllString(s, "${1}"+KeyPlaceholder+"${3}")
-	// Whatever survives the pass above is a key with no end marker, which is what
-	// a bounded or interrupted echo leaves. Only the last begin marker can be
-	// unclosed, so the tail from it is dropped. Done by index rather than by a
-	// second pattern: a pattern anchored to the end would also match the begin
-	// marker the pass above deliberately kept, and take the whole output after a
-	// redacted key with it.
-	last := keyBegin.FindAllStringIndex(s, -1)
-	if len(last) == 0 {
-		return s
-	}
-	start := last[len(last)-1]
-	if keyEnd.FindStringIndex(s[start[1]:]) != nil {
-		return s // closed, and already redacted above
-	}
-	return s[:start[1]] + KeyPlaceholder
-}
-
-// KeyRedactor is RedactPrivateKeys over a stream that arrives in pieces. A
-// Plugin's stdout is recorded as several chunks whenever its stderr
-// interleaves, and the continuation of a key carries the rest of its body and
-// its end marker but no begin marker, so redacting each chunk on its own would
-// report it as it was. The redactor remembers that a key was left open and
-// drops everything up to the end marker in the pieces that follow. One redactor
-// per stream.
-type KeyRedactor struct{ open bool }
-
-// Redact returns piece with every private key body masked, including the part
-// of one that began in an earlier piece.
-func (r *KeyRedactor) Redact(piece string) string {
-	prefix := ""
-	if r.open {
-		end := keyEnd.FindStringIndex(piece)
-		if end == nil {
-			return "" // the whole piece is key body
-		}
-		piece = piece[end[0]:]
-		prefix = KeyPlaceholder
-		r.open = false
-	}
-	out := RedactPrivateKeys(piece)
-	// Left open when the last begin marker has no end marker after it, which
-	// RedactPrivateKeys shows by ending on the placeholder it appended.
-	if begins := keyBegin.FindAllStringIndex(piece, -1); len(begins) > 0 {
-		last := begins[len(begins)-1]
-		r.open = keyEnd.FindStringIndex(piece[last[1]:]) == nil
-	}
-	return prefix + out
 }
 
 // MaxPluginOutput bounds how much of a Plugin's output the Agent will hold. A

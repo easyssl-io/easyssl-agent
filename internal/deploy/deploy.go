@@ -30,6 +30,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
+	"github.com/easyssl-io/easyssl-contract/redact"
 	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
@@ -351,17 +352,12 @@ func chunks(c *plugintrace.Capture) []wire.OutputChunk {
 		return []wire.OutputChunk{}
 	}
 	out := make([]wire.OutputChunk, 0, len(recorded))
-	// One redactor per stream, carried across that stream's chunks: a key the
-	// Plugin prints on stdout is split into several chunks whenever a stderr
-	// line lands in the middle of it, and the continuation has no begin marker.
-	redactors := map[string]*plugintrace.KeyRedactor{}
+	// One per stream, carried across that stream's chunks: a key the Plugin
+	// prints on stdout is split into several chunks whenever a stderr line lands
+	// in the middle of it, and the continuation has no begin marker.
+	keys := redact.Streams{}
 	for _, ch := range recorded {
-		r := redactors[ch.Stream]
-		if r == nil {
-			r = &plugintrace.KeyRedactor{}
-			redactors[ch.Stream] = r
-		}
-		out = append(out, wire.OutputChunk{Stream: ch.Stream, Text: truncate(r.Redact(ch.Text))})
+		out = append(out, wire.OutputChunk{Stream: ch.Stream, Text: truncate(keys.Redact(ch.Stream, ch.Text))})
 	}
 	return out
 }
@@ -457,7 +453,7 @@ func failed(pluginVersion string, message l10n.Text) wire.DeploymentResult {
 func report(message l10n.Text) l10n.Text {
 	out := make(l10n.Text, len(message))
 	for lang, s := range message {
-		out[lang] = truncate(plugintrace.RedactPrivateKeys(s))
+		out[lang] = truncate(redact.PrivateKeys(s))
 	}
 	return out
 }
