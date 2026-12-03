@@ -303,6 +303,37 @@ func (c *Client) ReportDeploymentResult(ctx context.Context, token, deploymentID
 	return c.do(ctx, http.MethodPost, wire.Path(wire.RouteAgentDeploymentResult, deploymentID), token, res, nil)
 }
 
+// EncryptionPasswords lists the Organization's Encryption passwords by
+// fingerprint and name.
+func (c *Client) EncryptionPasswords(ctx context.Context, token string) ([]wire.EncryptionPassword, error) {
+	var out wire.EncryptionPasswordsResponse
+	if err := c.do(ctx, http.MethodGet, wire.RouteAgentEncryptionPasswords, token, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.EncryptionPasswords, nil
+}
+
+// RegisterEncryptionPassword records a password this host has just generated,
+// by fingerprint and name, before it is stored here.
+func (c *Client) RegisterEncryptionPassword(ctx context.Context, token string, reg wire.EncryptionPasswordRegistration) (wire.EncryptionPassword, error) {
+	var out wire.EncryptionPassword
+	err := c.do(ctx, http.MethodPost, wire.RouteAgentEncryptionPasswords, token, reg, &out)
+	return out, err
+}
+
+// EncryptedKeyWork reads what a key-sharing command refers to.
+func (c *Client) EncryptedKeyWork(ctx context.Context, token, id string) (wire.EncryptedKeyWork, error) {
+	var out wire.EncryptedKeyWork
+	err := c.do(ctx, http.MethodGet, wire.Path(wire.RouteAgentEncryptedKey, id), token, nil, &out)
+	return out, err
+}
+
+// SubmitEncryptedKeyResult sends the Encrypted key this host built, or why it
+// could not encrypt or decrypt one.
+func (c *Client) SubmitEncryptedKeyResult(ctx context.Context, token, id string, res wire.EncryptedKeyResult) error {
+	return c.do(ctx, http.MethodPost, wire.Path(wire.RouteAgentEncryptedKeyResult, id), token, res, nil)
+}
+
 // Catalog reads the Marketplace catalog. It carries no token: the catalog is
 // public, read before a host has one.
 func (c *Client) Catalog(ctx context.Context) (catalog.Response, error) {

@@ -47,7 +47,10 @@ they can verify what it does. Flag any of the following.
   when it works. Inside `serverapi`, `SubscribeCommands` builds its own
   client deliberately, the shared 30-second timeout being one that would sever a
   stream meant to stay open.
-- **No private key material reaches the Server**, sent or logged. P0.
+- **No private key material reaches the Server in a form it can read**, sent or
+  logged. The one exception to sending it at all is an Encrypted key, built only
+  in answer to an `encrypt_key` command, with an Encryption password the Server
+  never receives. P0.
 - **Secrets stay root-only**, `0600` under `/var/lib/easyssl/`, never printed.
 - **Local state is not proof.** A stored token means one was issued once, not
   that this Agent is still registered or authorized; that comes from the Server.
