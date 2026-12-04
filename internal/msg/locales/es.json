@@ -21,6 +21,8 @@
   "deploy.plugin_record_unreadable": "no se pudo leer el registro de Plugins de este host: {err}",
   "deploy.request_not_encoded": "al codificar la solicitud de despliegue: {err}",
   "deploy.workdir": "al preparar el directorio de trabajo: {err}",
+  "encpass.add.already": "Este host ya tiene la Contraseña de cifrado {fingerprint}; no hay nada que agregar.",
+  "encpass.add.already_named": "Este host ya tiene \"{name}\" ({fingerprint}); no hay nada que agregar.",
   "encpass.add.deactivated": "\"{name}\" está desactivada en la consola web, así que no se comparte ninguna clave con ella; reactívala allí primero",
   "encpass.add.done": "Se agregó \"{name}\" ({fingerprint}). Las claves compartidas con ella llegan a este host en unos minutos.",
   "encpass.add.fingerprint_given": "esa es la huella de \"{name}\", no la contraseña: add espera el secreto que muestran \"generate\" o \"show\", que empieza con {prefix}",

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -173,16 +174,25 @@ func cmdEncPassAdd(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	held, err := keyshare.List()
+	if err != nil {
+		return err
+	}
 	password, _, err := keyshare.Parse(typed)
 	if err != nil {
+		// The fingerprint of one this host already has: what was wanted is
+		// already done, which matters more than how it was asked.
+		if m := keyshare.Matching(typed, held); len(m) == 1 {
+			fmt.Println(alreadyHeld(m[0], knownBy(known, m[0])))
+			return nil
+		}
 		return notAPassword(typed, known)
 	}
 	fp := keyshare.Fingerprint(password)
-	var match *wire.EncryptionPassword
-	for i := range known {
-		if known[i].Fingerprint == fp {
-			match = &known[i]
-		}
+	match := knownBy(known, fp)
+	if slices.Contains(held, fp) {
+		fmt.Println(alreadyHeld(fp, match))
+		return nil
 	}
 	if match == nil {
 		return msg.Err.T("encpass.add.unknown", "the Organization has no Encryption password with the fingerprint {fingerprint}; generate one with \"sudo easyssl-agent encryption-password generate\", or copy it from an Agent that has it", "fingerprint", keyshare.Short(fp))
@@ -214,6 +224,26 @@ func notAPassword(typed string, known []wire.EncryptionPassword) error {
 		}
 	}
 	return msg.Err.T("encpass.not_a_password", "that is not an Encryption password, which starts with {prefix}", "prefix", wire.EncryptionPasswordPrefix)
+}
+
+// knownBy is the Server's record of the Encryption password, nil when it has
+// none.
+func knownBy(known []wire.EncryptionPassword, fp string) *wire.EncryptionPassword {
+	for i := range known {
+		if known[i].Fingerprint == fp {
+			return &known[i]
+		}
+	}
+	return nil
+}
+
+// alreadyHeld says this host already has the Encryption password, by name when
+// the Server knows it.
+func alreadyHeld(fp string, known *wire.EncryptionPassword) string {
+	if known != nil {
+		return msg.T("encpass.add.already_named", "This host already has \"{name}\" ({fingerprint}); there is nothing to add.", "name", known.Name, "fingerprint", keyshare.Short(fp))
+	}
+	return msg.T("encpass.add.already", "This host already has the Encryption password {fingerprint}; there is nothing to add.", "fingerprint", keyshare.Short(fp))
 }
 
 func cmdEncPassShow(ctx context.Context, args []string) error {
