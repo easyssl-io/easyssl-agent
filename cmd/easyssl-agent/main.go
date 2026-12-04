@@ -45,6 +45,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-agent/internal/service"
 	"github.com/easyssl-io/easyssl-agent/internal/sharing"
+	"github.com/easyssl-io/easyssl-agent/internal/termio"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 	"github.com/easyssl-io/easyssl-contract/wire"
@@ -827,10 +828,11 @@ func printInstalled(out []pluginmgr.Installed, reported string) {
 
 // confirm asks a yes/no question on the terminal; the question carries its
 // own hint, `[y/N]` in English. A closed stdin answers no: a non-interactive
-// run that reached this prompt did not mean to install.
+// run that reached this prompt did not mean to install. Read through
+// termio.ReadLine, so Ctrl+C ends the command here as at every other prompt.
 func confirm(question string) bool {
 	fmt.Fprint(os.Stderr, question)
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := termio.ReadLine(bufio.NewReader(os.Stdin))
 	if err != nil {
 		return false // no answer is not an answer of yes
 	}
