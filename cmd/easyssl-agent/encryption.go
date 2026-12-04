@@ -366,9 +366,10 @@ func namesFromServer(ctx context.Context) map[string]wire.EncryptionPassword {
 	return out
 }
 
-// readPassword reads a password from file, or else from a prompt that does not
-// echo it, so it never appears in a command line, a shell's history or the
-// screen.
+// readPassword reads a password from file, or else from a prompt, so it never
+// appears in a command line or a shell's history. The prompt echoes it as
+// typed: `encryption-password show` prints it anyway, and seeing a pasted
+// password lets the person check it arrived whole.
 func readPassword(file string) (string, error) {
 	if file != "" {
 		body, err := os.ReadFile(file)
@@ -378,11 +379,11 @@ func readPassword(file string) (string, error) {
 		return string(body), nil
 	}
 	fmt.Fprint(os.Stderr, msg.T("encpass.prompt", "Encryption password (it starts with {prefix}): ", "prefix", wire.EncryptionPasswordPrefix))
-	line, err := termio.ReadSecret(os.Stdin)
-	if err != nil {
+	line, err := termio.ReadLine(bufio.NewReader(os.Stdin))
+	if err != nil && line == "" {
 		return "", msg.Err.T("encpass.prompt_none", "no password given: type it at the prompt or give --file")
 	}
-	return line, nil
+	return strings.TrimRight(line, "\r\n"), nil
 }
 
 func serverFor(cmd string) (*serverapi.Client, string, error) {

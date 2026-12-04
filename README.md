@@ -403,7 +403,7 @@ Agent never encrypts a key on its own initiative.
 
 ```bash
 sudo easyssl-agent encryption-password generate --name web-servers   # on the first host; prints the password
-sudo easyssl-agent encryption-password add                           # on each other host; asks for it without echoing
+sudo easyssl-agent encryption-password add                           # on each other host; asks for it
 ```
 
 ```text
