@@ -3,6 +3,12 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.8
+
+Built against `easyssl-contract` 0.2.5. No change in behavior: a comment
+records why the encryption of a shared key passes no nonce (AES-GCM with a
+random nonce drawn for each), so the security scan accepts it.
+
 ## 0.2.7
 
 Built against `easyssl-contract` 0.2.5. Shares a private key with other Agents
