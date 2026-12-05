@@ -8,8 +8,9 @@
 # back, those of each package that pins them with contracttest.Messages
 # (config.json today), under `<package>/testdata/v<VERSION>/`. Those copies
 # never change: every later Agent must still load them, since an upgrade finds
-# the files the old one wrote. Refuses a dirty tree, an existing tag and a
-# version CHANGELOG.md has no `## VERSION` entry for, and runs the tests.
+# the files the old one wrote. Refuses a dirty tree, an existing tag, a version
+# CHANGELOG.md has no `## VERSION` entry for and an entry naming a contract
+# version other than the one go.mod requires, and runs the tests.
 #
 # It then builds the release for every platform in PLATFORMS, as a Server
 # builds it, and records it at the top of `releases.json`: version, date, the
@@ -39,6 +40,11 @@ fi
 command -v jq >/dev/null || { echo "jq is needed to record the release" >&2; exit 2; }
 grep -qx "## $version" CHANGELOG.md 2>/dev/null ||
   { echo "CHANGELOG.md has no \"## $version\" entry: write what this release changes first, in its own commit" >&2; exit 1; }
+contract=$(awk '{ for (i = 1; i < NF; i++) if ($i == "github.com/easyssl-io/easyssl-contract" && $(i+1) ~ /^v/) { print substr($(i+1), 2); exit } }' go.mod)
+stated=$(awk -v head="## $version" '$0 == head { f = 1; next } f && /^## / { exit } f' CHANGELOG.md | tr '\n' ' ' |
+  sed -n 's/.*Built against `easyssl-contract` \([0-9][0-9.]*[0-9]\).*/\1/p')
+[ "$stated" = "$contract" ] ||
+  { echo "the \"## $version\" entry of CHANGELOG.md says it is built against easyssl-contract ${stated:-nothing}, but go.mod requires $contract: write \"Built against \`easyssl-contract\` $contract.\"" >&2; exit 1; }
 
 for test in $(grep -l 'contracttest.Messages(t, "testdata"' $(git ls-files '*_test.go')); do
   dir=$(dirname "$test")/testdata

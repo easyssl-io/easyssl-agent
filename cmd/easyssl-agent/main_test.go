@@ -47,6 +47,11 @@ func TestRootPreflightCoversEveryOperationalCommand(t *testing.T) {
 		{[]string{"plugin", "install", "generic-cli"}, "plugin install"},
 		{[]string{"plugin", "list"}, "plugin list"},
 		{[]string{"plugin", "update"}, "plugin update"},
+		{[]string{"encryption-password", "generate", "--name", "web"}, "encryption-password generate"},
+		{[]string{"encryption-password", "add"}, "encryption-password add"},
+		{[]string{"encryption-password", "show"}, "encryption-password show"},
+		{[]string{"encryption-password", "list"}, "encryption-password list"},
+		{[]string{"encryption-password", "remove", "3f9a1c2b"}, "encryption-password remove"},
 		{[]string{"update", "--check"}, "update"},
 		{[]string{"language", "es"}, "language"},
 		// A help flag the flag package would not read, after a positional

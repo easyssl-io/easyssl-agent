@@ -13,13 +13,15 @@ import (
 	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/hostinfo"
+	"github.com/easyssl-io/easyssl-agent/internal/keyshare"
 	"github.com/easyssl-io/easyssl-agent/internal/keystore"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 // Collect reads every contributor afresh: the diagnostics, every installed
-// Plugin's describe and discover answers, and the keystore listing. A read that fails is an
+// Plugin's describe and discover answers, the keystore listing and the
+// Encryption passwords' fingerprints. A read that fails is an
 // error and not an empty entry: the document replaces what the Server holds, so
 // a list that could not be read must not be sent as a host with none. A Plugin
 // that fails to answer is not such a failure; it is reported as present but
@@ -33,6 +35,14 @@ func Collect(ctx context.Context, plugins *pluginmgr.Manager) (wire.Inventory, e
 	if err != nil {
 		return wire.Inventory{}, err
 	}
+	passwords, err := keyshare.List()
+	if err != nil {
+		return wire.Inventory{}, err
+	}
+	encryptionPasswords := make([]wire.EncryptionPasswordInfo, 0, len(passwords))
+	for _, fp := range passwords {
+		encryptionPasswords = append(encryptionPasswords, wire.EncryptionPasswordInfo{Fingerprint: fp})
+	}
 	// Lists are always sent, empty rather than null.
 	if discovered == nil {
 		discovered = []wire.PluginInventory{}
@@ -40,7 +50,7 @@ func Collect(ctx context.Context, plugins *pluginmgr.Manager) (wire.Inventory, e
 	if keys == nil {
 		keys = []wire.KeyInfo{}
 	}
-	inv := wire.Inventory{Diagnostics: hostinfo.Collect(), Plugins: discovered, Keys: keys}
+	inv := wire.Inventory{Diagnostics: hostinfo.Collect(), Plugins: discovered, Keys: keys, EncryptionPasswords: encryptionPasswords}
 	if inv.Fingerprint, err = Fingerprint(inv); err != nil {
 		return wire.Inventory{}, err
 	}
@@ -49,8 +59,8 @@ func Collect(ctx context.Context, plugins *pluginmgr.Manager) (wire.Inventory, e
 
 // Fingerprint is this Agent's hash of an inventory, ignoring its Fingerprint
 // field. The Server stores it as sent and compares the next check-in's
-// against it, so all it has to be is stable for one host: keys sorted by
-// fingerprint and Plugins by id, and key times in UTC to the second, so a
+// against it, so all it has to be is stable for one host: keys and Encryption
+// passwords sorted by fingerprint and Plugins by id, and key times in UTC to the second, so a
 // document that has not changed hashes the same on every check-in and is not
 // sent again.
 func Fingerprint(inv wire.Inventory) (string, error) {
@@ -63,7 +73,10 @@ func Fingerprint(inv wire.Inventory) (string, error) {
 	plugins := make([]wire.PluginInventory, len(inv.Plugins))
 	copy(plugins, inv.Plugins)
 	sort.Slice(plugins, func(i, j int) bool { return plugins[i].ID < plugins[j].ID })
-	raw, err := json.Marshal(wire.Inventory{Diagnostics: inv.Diagnostics, Plugins: plugins, Keys: keys})
+	passwords := make([]wire.EncryptionPasswordInfo, len(inv.EncryptionPasswords))
+	copy(passwords, inv.EncryptionPasswords)
+	sort.Slice(passwords, func(i, j int) bool { return passwords[i].Fingerprint < passwords[j].Fingerprint })
+	raw, err := json.Marshal(wire.Inventory{Diagnostics: inv.Diagnostics, Plugins: plugins, Keys: keys, EncryptionPasswords: passwords})
 	if err != nil {
 		return "", err
 	}

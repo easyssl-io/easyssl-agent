@@ -27,6 +27,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/hostinfo"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/inventory"
+	"github.com/easyssl-io/easyssl-agent/internal/keyshare"
 	"github.com/easyssl-io/easyssl-agent/internal/keystore"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
@@ -653,21 +654,33 @@ func offerPluginRemoval(t *terminal) {
 // given by accident: the keys are the Agent's only copy of what every
 // Certificate issued to this host is signed with, and nothing recovers them.
 // Never through --yes, never by an empty answer, and never without a terminal.
+// The Encryption passwords go with them: they are kept or deleted together,
+// since a password left behind would keep receiving keys for a host that is
+// gone, were the Agent ever reinstalled.
 func offerKeyRemoval(t *terminal) {
 	n, err := keystore.Count()
-	switch {
-	case err != nil:
+	if err != nil {
 		fmt.Println()
 		fmt.Println(msg.T("uninstall.keys.count_failed", "! private keys may remain in {path} and were NOT deleted (counting them failed: {err}).", "path", keystore.Dir(), "err", err))
 		return
-	case n == 0:
+	}
+	passwords, _ := keyshare.List()
+	if n == 0 && len(passwords) == 0 {
 		return
 	}
 	fmt.Println()
-	fmt.Println(msg.N("uninstall.keys_remain", n,
-		"1 private key remains in {path}.",
-		"{n} private keys remain in {path}.",
-		"path", keystore.Dir()))
+	if n > 0 {
+		fmt.Println(msg.N("uninstall.keys_remain", n,
+			"1 private key remains in {path}.",
+			"{n} private keys remain in {path}.",
+			"path", keystore.Dir()))
+	}
+	if len(passwords) > 0 {
+		fmt.Println(msg.N("uninstall.passwords_remain", len(passwords),
+			"1 Encryption password remains in {path}.",
+			"{n} Encryption passwords remain in {path}.",
+			"path", keyshare.Dir()))
+	}
 	// One line, wrapped by the terminal rather than here.
 	fmt.Println(msg.T("uninstall.keys.only_copy", "  This is the only copy easySSL has of them: a Certificate whose key is gone cannot be deployed or renewed from this host again, and reactivating this Agent elsewhere needs these files copied there first. Copies a Deployment installed elsewhere on this host are left in place either way."))
 	if t == nil {
@@ -677,16 +690,27 @@ func offerKeyRemoval(t *terminal) {
 	// The phrase is a message too: what has to be typed is what the prompt shows,
 	// in its language, and it is long enough that no habit types it by accident.
 	phrase := msg.T("uninstall.keys.phrase", "delete keys")
-	answer := t.prompt(msg.T("uninstall.keys.confirm", "Type '{phrase}' to delete {path}, anything else keeps it: ", "phrase", phrase, "path", keystore.Dir()))
+	var dirs []string
+	for _, dir := range []string{keystore.Dir(), keyshare.Dir()} {
+		if exists(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	answer := t.prompt(msg.T("uninstall.keys.confirm", "Type '{phrase}' to delete {path}, anything else keeps it: ", "phrase", phrase, "path", strings.Join(dirs, ", ")))
 	if answer != phrase {
 		fmt.Println(msg.T("uninstall.keys.kept", "  Kept."))
 		return
 	}
-	if err := os.RemoveAll(keystore.Dir()); err != nil {
-		fmt.Println(msg.T("uninstall.keys.delete_failed", "! could not delete {path}: {err}", "path", keystore.Dir(), "err", err))
-		return
+	for _, dir := range []string{keystore.Dir(), keyshare.Dir()} {
+		if !exists(dir) {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			fmt.Println(msg.T("uninstall.keys.delete_failed", "! could not delete {path}: {err}", "path", dir, "err", err))
+			continue
+		}
+		fmt.Println(msg.T("uninstall.keys.deleted", "✓ {path} deleted", "path", dir))
 	}
-	fmt.Println(msg.T("uninstall.keys.deleted", "✓ {path} deleted", "path", keystore.Dir()))
 }
 
 func exists(path string) bool {

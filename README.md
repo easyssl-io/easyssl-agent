@@ -28,6 +28,11 @@ easyssl-agent plugin catalog                                          list the P
 easyssl-agent plugin install <name>... [--yes]                        install Plugins from the Marketplace
 easyssl-agent plugin list                                             list the installed Plugins
 easyssl-agent plugin update [<name>...] [--check] [--allow-downgrade] [--yes]   update the installed Plugins, or those named
+easyssl-agent encryption-password generate [--name <name>] [--yes]   generate an Encryption password, for sharing keys between Agents
+easyssl-agent encryption-password add [--file <path>]                 add an Encryption password generated on another Agent
+easyssl-agent encryption-password show [<fingerprint>]                show one stored here, to add it elsewhere
+easyssl-agent encryption-password list                                list those stored here
+easyssl-agent encryption-password remove [<fingerprint> | --password | --file <path>] [--yes]   remove one from this host
 easyssl-agent uninstall [--yes]                                       deactivate and remove the Agent
 easyssl-agent migrate                                                 move what the Plugins serve out of certbot's directories
 easyssl-agent language [<code>]                                       print or change the language the commands speak
@@ -349,8 +354,9 @@ makes it one. Delete the file when you are done.
 ## Private keys
 
 Every certificate's private key is generated here, on this host, and never sent
-anywhere. The Server receives only a certificate signing request, so it has no
-key to store and none to lose.
+anywhere in a form the Server can read. The Server receives a certificate
+signing request and, only for a key someone chose to share between Agents, that
+key encrypted with a password it never receives (Sharing keys between Agents).
 
 ```text
 /var/lib/easyssl/keys/<fingerprint>.key    the key, PKCS#8 PEM, ECDSA P-256
@@ -375,11 +381,46 @@ holds the private keys. There is deliberately no passphrase: the Agent renews
 and deploys certificates unattended, so any key that unlocked the keystore would
 have to sit on the same disk and would stop nobody who could already read it.
 
-**Nothing is ever deleted.** There is no pruning, no expiry sweep and no purge
+**Nothing is ever deleted.** That stays true of keys received from another
+Agent. There is no pruning, no expiry sweep and no purge
 command. A new key is generated for every issuance, renewals included, so the
 keystore grows by one key each time a certificate is renewed, and every key
 stays until an operator removes it by hand. Deleting a key is the one operation
 here with no recovery, which is why the Agent does not do it at all.
+
+## Sharing keys between Agents
+
+A Certificate served on several hosts, such as a wildcard, needs the same key on
+each. An **Encryption password** carries it there: 32 random octets written as
+`esep_` and their base64url, generated on one Agent and added by a person to the
+others. Nothing is shared until someone chooses, on the key's page in the web
+console, to share a key with one of them. The Server then asks one Agent that
+holds both to encrypt the key with the password (AES-256-GCM, the key's
+fingerprint as additional data), stores only that **Encrypted key**, and asks
+every other Agent that reports the password to retrieve it. Each one decrypts
+it, checks that it is the key it was named for, and adds it to its keystore. The
+Agent never encrypts a key on its own initiative.
+
+```bash
+sudo easyssl-agent encryption-password generate --name web-servers   # on the first host; prints the password
+sudo easyssl-agent encryption-password add                           # on each other host; asks for it
+```
+
+```text
+/var/lib/easyssl/encryption-passwords/<fingerprint>    the password as written, root-only
+```
+
+The Server knows a password only by its fingerprint, the SHA-256 of it as
+written, and its name, which it keeps. `generate` and `add` need the Server: the
+first records the name, the second checks that the Organization uses the
+password and that it is not deactivated. `show`, `list` and `remove` work
+without it. Removing a password stops this host from receiving keys shared with
+it; the keys it already received stay.
+
+**What this exposes.** The Server, or whoever controls it, can have any key
+encrypted with any password its Agents hold. It cannot read the result, but with
+one host that has the password, it can. Sharing is therefore opt-in, per key and
+per password, and a key nobody shares never leaves its host.
 
 ## Uninstalling
 
@@ -413,10 +454,11 @@ says where they are.
   Agent on another host needs the files copied there first. So the prompt says
   so, defaults to keeping them, and deletes only when `delete keys` is typed
   out. Copies a Deployment installed elsewhere on the host are never touched.
+  The Encryption passwords under `/var/lib/easyssl/encryption-passwords/` are
+  kept or deleted with them.
 
 Certificates and keys the Agent deployed elsewhere on the host are always left
 in place, since deleting them could take the host's own services down.
 Uninstall is host-side only: the Server can never trigger it.
 
-This slice is Linux-only and root-only; the Agent stores no encryption key
-and sends none to the Server.
+This slice is Linux-only and root-only.

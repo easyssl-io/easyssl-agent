@@ -22,6 +22,10 @@
 // key after itself lets one key serve several certificates without the secret
 // being copied, and makes the directory self-checking, since a key file's name
 // is derivable from its contents.
+//
+// A key is generated here or, when an operator shares it between Agents,
+// imported from an Encrypted key another Agent built (Import): it is the same
+// file either way, checked against the name the Server gave it.
 package keystore
 
 import (
@@ -337,6 +341,57 @@ func Load(fingerprint string) (crypto.Signer, error) {
 		return nil, err
 	}
 	return loadKey(fingerprint)
+}
+
+// Import stores a key another Agent shared, decrypted from its Encrypted key,
+// under its fingerprint, and returns that fingerprint. want is the fingerprint
+// the Server named the Encrypted key by: a key that is not that one is
+// refused, so nothing a Server hands out can land under another key's name.
+// Storing a key already held changes nothing.
+func Import(der []byte, want string) error {
+	if err := validateKeyID(want); err != nil {
+		return err
+	}
+	if err := requireRoot(); err != nil {
+		return err
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
+		return fmt.Errorf("keystore: the shared key cannot be parsed: %w", err)
+	}
+	key, ok := parsed.(crypto.Signer)
+	if !ok || wire.KeyTypeOf(key.Public()) == "" {
+		return fmt.Errorf("keystore: the shared key is a %T, not a key of any type a Certificate uses", parsed)
+	}
+	got, err := fingerprint(key.Public())
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("keystore: the shared key is %s, not the %s it was named for", got, want)
+	}
+	if _, err := loadKey(want); err == nil {
+		return nil
+	}
+	if err := atomicfile.Write(filepath.Join(keysDir(), want+".key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), fileMode, dirMode); err != nil {
+		return err
+	}
+	logger().Info("shared private key stored", "key", want)
+	return nil
+}
+
+// PKCS8 is the named key as PKCS #8 DER, what an Encrypted key carries. It
+// never touches disk beyond reading the key.
+func PKCS8(fingerprint string) ([]byte, error) {
+	key, err := Load(fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("keystore: encoding key: %w", err)
+	}
+	return der, nil
 }
 
 // EncodePrivateKeyPEM renders a key as PKCS#8 PEM, the form a Plugin receives

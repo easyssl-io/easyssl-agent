@@ -3,6 +3,16 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.7
+
+Built against `easyssl-contract` 0.2.5. Shares a private key with other Agents
+through Encryption passwords the Server never receives:
+`easyssl-agent encryption-password generate|add|show|list|remove`, the
+`encrypt_key` and `retrieve_encrypted_key` commands, and the passwords'
+fingerprints in the inventory. The password is echoed as it is typed at its
+prompt, adding one the host already has says so, and Ctrl+C ends every
+`[y/N]` prompt.
+
 ## 0.2.6
 
 Built against `easyssl-contract` 0.2.4, whose masking of private keys replaces

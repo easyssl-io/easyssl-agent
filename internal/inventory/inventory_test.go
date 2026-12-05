@@ -56,3 +56,19 @@ func TestInventoryFingerprintIsOrderAndClockIndependent(t *testing.T) {
 		t.Fatal("nil and empty key lists hash differently")
 	}
 }
+
+// A password added or removed on the host is a new document, which is what
+// makes the Server read it; the order it was listed in is not.
+func TestEncryptionPasswordsChangeTheFingerprint(t *testing.T) {
+	base := wire.Inventory{Diagnostics: wire.Diagnostics{Hostname: "h"}}
+	none, _ := Fingerprint(base)
+	one := base
+	one.EncryptionPasswords = []wire.EncryptionPasswordInfo{{Fingerprint: "aa"}, {Fingerprint: "bb"}}
+	other := base
+	other.EncryptionPasswords = []wire.EncryptionPasswordInfo{{Fingerprint: "bb"}, {Fingerprint: "aa"}}
+	f1, _ := Fingerprint(one)
+	f2, _ := Fingerprint(other)
+	if f1 == none || f1 != f2 {
+		t.Fatalf("passwords did not change the fingerprint, or their order did: %s %s %s", none, f1, f2)
+	}
+}

@@ -44,6 +44,8 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/sdnotify"
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-agent/internal/service"
+	"github.com/easyssl-io/easyssl-agent/internal/sharing"
+	"github.com/easyssl-io/easyssl-agent/internal/termio"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 	"github.com/easyssl-io/easyssl-contract/wire"
@@ -77,6 +79,8 @@ func main() {
 		err = cmdMigrate(ctx, os.Args[2:])
 	case "plugin":
 		err = cmdPlugin(ctx, os.Args[2:])
+	case "encryption-password":
+		err = cmdEncryptionPassword(ctx, os.Args[2:])
 	case "language":
 		err = cmdLanguage(os.Args[2:])
 	case "update":
@@ -106,7 +110,7 @@ func main() {
 const exitUnchanged = 3
 
 func usage() {
-	fmt.Fprintln(os.Stderr, msg.T("main.usage", "usage: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|language|version> [flags]"))
+	fmt.Fprintln(os.Stderr, msg.T("main.usage", "usage: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|encryption-password|language|version> [flags]"))
 }
 
 // commandLanguage is the language this run speaks: EASYSSL_LANG when it names a
@@ -189,17 +193,22 @@ func helpRequested(cmd string, args []string) bool {
 // commandFlags is each root-only command's flag definitions, the ones it
 // parses its arguments with. A command added to rootCommand is added here.
 var commandFlags = map[string]func() *flag.FlagSet{
-	"register":       func() *flag.FlagSet { fs, _, _, _, _, _ := registerFlags(); return fs },
-	"uninstall":      func() *flag.FlagSet { fs, _ := uninstallFlags(); return fs },
-	"migrate":        migrateFlags,
-	"language":       languageFlags,
-	"run":            runFlags,
-	"status":         statusFlags,
-	"update":         func() *flag.FlagSet { fs, _, _, _ := updateFlags(); return fs },
-	"plugin catalog": pluginCatalogFlags,
-	"plugin install": func() *flag.FlagSet { fs, _ := pluginInstallFlags(); return fs },
-	"plugin list":    pluginListFlags,
-	"plugin update":  func() *flag.FlagSet { fs, _, _, _ := pluginUpdateFlags(); return fs },
+	"register":                     func() *flag.FlagSet { fs, _, _, _, _, _ := registerFlags(); return fs },
+	"uninstall":                    func() *flag.FlagSet { fs, _ := uninstallFlags(); return fs },
+	"migrate":                      migrateFlags,
+	"language":                     languageFlags,
+	"run":                          runFlags,
+	"status":                       statusFlags,
+	"update":                       func() *flag.FlagSet { fs, _, _, _ := updateFlags(); return fs },
+	"plugin catalog":               pluginCatalogFlags,
+	"plugin install":               func() *flag.FlagSet { fs, _ := pluginInstallFlags(); return fs },
+	"plugin list":                  pluginListFlags,
+	"plugin update":                func() *flag.FlagSet { fs, _, _, _ := pluginUpdateFlags(); return fs },
+	"encryption-password generate": func() *flag.FlagSet { fs, _, _ := encPassGenerateFlags(); return fs },
+	"encryption-password add":      func() *flag.FlagSet { fs, _ := encPassAddFlags(); return fs },
+	"encryption-password show":     encPassShowFlags,
+	"encryption-password list":     encPassListFlags,
+	"encryption-password remove":   func() *flag.FlagSet { fs, _, _, _ := encPassRemoveFlags(); return fs },
 }
 
 // rootCommand returns only recognized commands that can read or change Agent
@@ -219,6 +228,14 @@ func rootCommand(args []string) string {
 		switch args[1] {
 		case "catalog", "install", "list", "update":
 			return "plugin " + args[1]
+		}
+	case "encryption-password":
+		if len(args) < 2 {
+			return ""
+		}
+		switch args[1] {
+		case "generate", "add", "show", "list", "remove":
+			return "encryption-password " + args[1]
 		}
 	}
 	return ""
@@ -344,8 +361,10 @@ func cmdRun(ctx context.Context, args []string) error {
 	// also what an Agent older than its Server does.
 	plugins := pluginmgr.New(nil, logger)
 	runner := commands.NewRunner(api, token, logger, map[string]commands.Handler{
-		wire.CommandRequestCSR: csr.New(api, token, logger),
-		wire.CommandDeploy:     deploy.New(api, plugins, token, logger),
+		wire.CommandRequestCSR:           csr.New(api, token, logger),
+		wire.CommandDeploy:               deploy.New(api, plugins, token, logger),
+		wire.CommandEncryptKey:           sharing.Encrypt(api, token, logger),
+		wire.CommandRetrieveEncryptedKey: sharing.Retrieve(api, token, logger),
 	})
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -809,10 +828,11 @@ func printInstalled(out []pluginmgr.Installed, reported string) {
 
 // confirm asks a yes/no question on the terminal; the question carries its
 // own hint, `[y/N]` in English. A closed stdin answers no: a non-interactive
-// run that reached this prompt did not mean to install.
+// run that reached this prompt did not mean to install. Read through
+// termio.ReadLine, so Ctrl+C ends the command here as at every other prompt.
 func confirm(question string) bool {
 	fmt.Fprint(os.Stderr, question)
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := termio.ReadLine(bufio.NewReader(os.Stdin))
 	if err != nil {
 		return false // no answer is not an answer of yes
 	}
