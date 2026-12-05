@@ -229,6 +229,9 @@ func Seal(passwordKey []byte, keyFingerprint string, pkcs8 []byte) ([]byte, erro
 		return nil, err
 	}
 	out := []byte{wire.EncryptedKeyVersion}
+	// #nosec G407 -- newAEAD is cipher.NewGCMWithRandomNonce, which draws a
+	// random nonce for every Seal and prepends it; its nonce argument must be
+	// empty.
 	return aead.Seal(out, nil, pkcs8, []byte(keyFingerprint)), nil
 }
 
