@@ -3,6 +3,13 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.9
+
+Built against `easyssl-contract` 0.2.6. `easyssl-agent migrate` no longer
+offers to move a certificate whose configuration lines the Plugin reports
+incompletely (more than it sends), so it copies nothing it cannot finish; it
+says so and how to proceed instead.
+
 ## 0.2.8
 
 Built against `easyssl-contract` 0.2.5. No change in behavior: a comment

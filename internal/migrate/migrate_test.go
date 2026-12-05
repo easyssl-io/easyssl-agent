@@ -324,6 +324,15 @@ func TestWhatTheCommandCannotMove(t *testing.T) {
 	a := target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "/etc/letsencrypt/archive/example.com/privkey1.pem", sum, nil,
 		ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem"))
 	lego := target("/var/lib/acme/x/cert.pem", "/var/lib/acme/x/key.pem", "", nil)
+	truncated := a
+	truncated.ReferencesTruncated = true
+	// A Plugin older than ReferencesTruncatedSince cut its list at
+	// LegacyMaxReferences without saying so.
+	var legacyRefs []plugincontract.Reference
+	for i := range plugincontract.LegacyMaxReferences {
+		legacyRefs = append(legacyRefs, ref("ssl_certificate", "/etc/nginx/a", i+1, "/etc/letsencrypt/live/example.com/fullchain.pem"))
+	}
+	legacy := target(a.Settings["ssl_certificate"], a.Settings["ssl_certificate_key"], sum, nil, legacyRefs...)
 	for name, tc := range map[string]struct {
 		obs  pluginmgr.Observation
 		acl  bool
@@ -333,6 +342,8 @@ func TestWhatTheCommandCannotMove(t *testing.T) {
 		"an ACL":          {nginx("0.2.0", a), true, "/etc/letsencrypt/archive/example.com/fullchain1.pem carries a POSIX ACL"},
 		"no references":   {nginx("0.2.0", target(a.Settings["ssl_certificate"], a.Settings["ssl_certificate_key"], sum, nil)), false, "reports no configuration line naming it"},
 		"another client":  {nginx("0.2.0", lego), false, "`/var/lib/acme` is managed by lego"},
+		"truncated":       {nginx("0.2.6", truncated), false, "reports only the first 1 configuration line naming it"},
+		"legacy cap":      {nginx("0.2.5", legacy), false, "reports only the first 100 configuration lines naming it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &run{}

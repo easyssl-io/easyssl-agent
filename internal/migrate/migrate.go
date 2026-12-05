@@ -301,6 +301,14 @@ func (s *session) decide(it *item) (group, []string) {
 		return cannotMove, []string{msg.T("migrate.cannot.no_references",
 			"The {plugin} Plugin reports no configuration line naming it, so there is nothing to change.", "plugin", it.obs.ID)}
 	}
+	// Offered, it would be copied before the Plugin found the lines nobody
+	// confirmed and refused to change any.
+	if referencesTruncated(desc.ContractVersion, it.target) {
+		return cannotMove, []string{msg.N("migrate.cannot.truncated", len(it.target.References),
+			"The {plugin} Plugin reports only the first {n} configuration line naming it, so changing it would miss the rest. Point some of these lines at another file by hand, or update the Plugin, and run this command again.",
+			"The {plugin} Plugin reports only the first {n} configuration lines naming it, so changing them would miss the rest. Point some of these lines at another file by hand, or update the Plugin, and run this command again.",
+			"plugin", it.obs.ID)}
+	}
 	for _, p := range acmeclients.PathValues(desc.Declarations, it.target.Settings) {
 		real, err := s.opts.Host.Resolve(p)
 		if err != nil {
@@ -433,4 +441,14 @@ func parseChoice(answer string, n int) ([]int, bool) {
 		}
 	}
 	return out, len(out) > 0
+}
+
+// referencesTruncated reports a list of references the Plugin says, or an
+// older Plugin's length shows, is not all it found.
+func referencesTruncated(contractVersion string, t plugincontract.DiscoveredTarget) bool {
+	if t.ReferencesTruncated {
+		return true
+	}
+	return !plugincontract.AtLeast(contractVersion, plugincontract.ReferencesTruncatedSince) &&
+		len(t.References) >= plugincontract.LegacyMaxReferences
 }

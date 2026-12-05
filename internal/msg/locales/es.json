@@ -96,6 +96,10 @@
   "migrate.advise.unchecked": "No se pudo comprobar qué usa aún los certificados de certbot: {err}",
   "migrate.cannot.acl": "{file} tiene una ACL POSIX, que una copia no conservaría. Cópialo tú, conservando la ACL, y apunta la configuración a la copia.",
   "migrate.cannot.no_references": "El Plugin {plugin} no informa ninguna línea de configuración que lo nombre, así que no hay nada que cambiar.",
+  "migrate.cannot.truncated": {
+    "one": "El Plugin {plugin} informa solo la primera {n} línea de configuración que lo nombra, así que cambiarla dejaría las demás sin cambiar. Apunta algunas de esas líneas a otro archivo a mano, o actualiza el Plugin, y vuelve a ejecutar este comando.",
+    "other": "El Plugin {plugin} informa solo las primeras {n} líneas de configuración que lo nombran, así que cambiarlas dejaría las demás sin cambiar. Apunta algunas de esas líneas a otro archivo a mano, o actualiza el Plugin, y vuelve a ejecutar este comando."
+  },
   "migrate.cannot.old_plugin": "Su Plugin {plugin} {version} no puede cambiar su configuración. Instala el actual con `sudo easyssl-agent plugin install {plugin}` y vuelve a ejecutar este comando.",
   "migrate.cannot.unreadable": "{file} no se puede leer: {err}",
   "migrate.choose": "Certificados que mover (números como 1,3, o all; Enter cancela): ",
