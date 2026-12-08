@@ -90,7 +90,7 @@
   "main.register_not_root": "register debe ejecutarse como root: usa sudo, o ejecútalo desde una shell de root",
   "main.root_only": "este comando requiere root; vuelve a ejecutarlo como root con \"sudo easyssl-agent {command}\"",
   "main.unknown_command": "comando desconocido \"{command}\"",
-  "main.usage": "uso: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|encryption-password|language|version> [flags]",
+  "main.usage": "uso: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|encryption-password|completion|language|version> [flags]",
   "migrate.advise.delete": "Nada de lo que leen los Plugins usa ya el certificado {lineage} de certbot. easySSL solo ve lo que leen sus Plugins, así que comprueba que nada más use {live} antes de que certbot deje de renovarlo con:",
   "migrate.advise.still_used": "El certificado {lineage} de certbot aún lo usa:",
   "migrate.advise.unchecked": "No se pudo comprobar qué usa aún los certificados de certbot: {err}",
@@ -410,5 +410,18 @@
   "help.update.usage": "uso: easyssl-agent update [opciones]",
   "help.version.summary": "Muestra la versión de este Agente.",
   "help.version.usage": "uso: easyssl-agent version [opciones]",
-  "migrate.note": "ahora lo gestiona easySSL; comprueba que nada más aquí usa {dir}"
+  "migrate.note": "ahora lo gestiona easySSL; comprueba que nada más aquí usa {dir}",
+  "completion.install_failed": "instalando el autocompletado de la shell: {err}",
+  "completion.installed": "✓ Autocompletado de la shell instalado: {path}",
+  "completion.no_shell": "No se encontró autocompletado de shell en este host (bash-completion, zsh o fish), así que no se instaló para easyssl-agent.",
+  "completion.none_installed": "No hay autocompletado de easyssl-agent instalado en este host.",
+  "completion.removed": "✓ {path} eliminado",
+  "completion.unknown_command": "comando de completion desconocido \"{command}\" (se espera install, remove, bash, zsh o fish)",
+  "completion.usage": "uso: easyssl-agent completion <install|remove|bash|zsh|fish>",
+  "help.completion_install.summary": "Instala el autocompletado con tabulador de easyssl-agent para bash, zsh y fish, para cada una cuyo autocompletado esté presente en este host. Funciona desde la siguiente shell que se abra.",
+  "help.completion_install.usage": "uso: easyssl-agent completion install",
+  "help.completion_remove.summary": "Elimina el autocompletado con tabulador de easyssl-agent instalado en este host.",
+  "help.completion_remove.usage": "uso: easyssl-agent completion remove",
+  "register.flag.completion": "instala el autocompletado con tabulador de easyssl-agent para las shells cuyo autocompletado esté presente en este host; --completion=false lo omite, y \"easyssl-agent completion install\" lo añade después",
+  "uninstall.remove_completion": "eliminando el autocompletado de la shell: {err}"
 }

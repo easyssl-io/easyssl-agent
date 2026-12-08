@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/buildinfo"
+	"github.com/easyssl-io/easyssl-agent/internal/completion"
 	"github.com/easyssl-io/easyssl-agent/internal/hostinfo"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/inventory"
@@ -575,6 +576,14 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	if err != nil {
 		return err
 	}
+	completions, err := completion.Remove("")
+	for _, path := range completions {
+		fmt.Println(msg.T("uninstall.binary_removed", "✓ {path} deleted", "path", path))
+	}
+	if err != nil {
+		return msg.Err.T("uninstall.remove_completion", "removing the shell completion: {err}", "err", err)
+	}
+	removed = append(removed, completions...)
 
 	if !hadUnit && !hadState && len(removed) == 0 {
 		fmt.Println(msg.T("uninstall.nothing_to_remove", "Nothing to remove; this host has no easySSL Agent installed."))
