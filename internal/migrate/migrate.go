@@ -340,12 +340,12 @@ func (s *session) printGroups(items []*item) []*item {
 			if k := groupKey(it); k != last {
 				last = k
 				if it.lineage != nil {
-					s.say("  " + msg.T("migrate.group.lineage", "certbot certificate {lineage} in {dir}:", "lineage", it.lineage.Name, "dir", it.dir))
+					s.say("  - " + msg.T("migrate.group.lineage", "certbot certificate {lineage} in {dir}:", "lineage", it.lineage.Name, "dir", it.dir))
 				} else {
-					s.say("  " + msg.T("migrate.group.no_lineage", "in certbot's directory {dir}, in no lineage:", "dir", it.dir))
+					s.say("  - " + msg.T("migrate.group.no_lineage", "in certbot's directory {dir}, in no lineage:", "dir", it.dir))
 				}
 			}
-			s.say(fmt.Sprintf("    %d. %s", n+1, describe(it)))
+			s.say(fmt.Sprintf("      %d. %s", n+1, describe(it)))
 		}
 		s.say("")
 	}

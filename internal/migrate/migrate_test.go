@@ -217,7 +217,7 @@ func TestMigrateMovesACertbotCertificate(t *testing.T) {
 	out := r.out.String()
 	for _, want := range []string{
 		"certbot directory /etc/letsencrypt, with 2 certificates, checked because:\n    it is certbot's default directory\n\n",
-		"  certbot certificate example.com in /etc/letsencrypt:\n    1. nginx  /etc/letsencrypt/archive/example.com/fullchain1.pem  example.com",
+		"  - certbot certificate example.com in /etc/letsencrypt:\n      1. nginx  /etc/letsencrypt/archive/example.com/fullchain1.pem  example.com",
 		"Fix first, since its Plugin reports more than certbot's directory:\n    nginx  /etc/letsencrypt/archive/other.example/fullchain1.pem  other.example\n        - It is also named by `SSLCertificateChainFile`.",
 		"Cannot be moved by this command:\n    nginx  /etc/nginx/ssl/copy.pem  example.com\n        - A certbot deploy hook keeps copying certbot's current certificate `example.com` here",
 		"  /etc/letsencrypt/archive/example.com/fullchain1.pem -> /etc/ssl/easyssl/example.com/certificate.pem\n" +
