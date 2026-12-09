@@ -3,6 +3,14 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.10
+
+Built against `easyssl-contract` 0.2.6. Installs tab completion of
+`easyssl-agent` for bash, zsh and fish: `register` installs it unless
+`--completion=false` is given, and `easyssl-agent completion install|remove`
+adds or deletes it later. `easyssl-agent migrate` starts each certbot
+certificate in its list with a dash, its numbered files under it.
+
 ## 0.2.9
 
 Built against `easyssl-contract` 0.2.6. `easyssl-agent migrate` no longer
