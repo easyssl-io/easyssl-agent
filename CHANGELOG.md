@@ -3,6 +3,17 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.12
+
+Built against `easyssl-contract` 0.2.6. `migrate` makes every directory it
+creates under `/etc/ssl/easyssl` root's, with the source directory's group and
+its mode less write for group and others, and sets each copy's owner and mode
+on the open file, so the user who owns a certbot lineage can no longer have
+root change the mode of another file; a lineage a user owns now migrates. The
+inventory fingerprint hashes each Plugin's answers with their object members
+sorted, so a Plugin that prints them in another order on each run no longer
+makes the Server ask for the whole inventory at every check-in.
+
 ## 0.2.11
 
 Built against `easyssl-contract` 0.2.6, with Go 1.26.12, which fixes
