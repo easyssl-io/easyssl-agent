@@ -5,6 +5,7 @@
 package inventory
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -60,9 +61,13 @@ func Collect(ctx context.Context, plugins *pluginmgr.Manager) (wire.Inventory, e
 // Fingerprint is this Agent's hash of an inventory, ignoring its Fingerprint
 // field. The Server stores it as sent and compares the next check-in's
 // against it, so all it has to be is stable for one host: keys and Encryption
-// passwords sorted by fingerprint and Plugins by id, and key times in UTC to the second, so a
-// document that has not changed hashes the same on every check-in and is not
-// sent again.
+// passwords sorted by fingerprint and Plugins by id, key times in UTC to the
+// second, and the members of every object in a Plugin's answers sorted by name,
+// so a document that has not changed hashes the same on every check-in and is
+// not sent again. A Plugin may print the same answer with its members in
+// another order on each run (a serializer iterating a hash map does), and
+// those bytes are forwarded unchanged; only the hash sees them sorted. The
+// order of an array's elements is part of the answer and counts.
 func Fingerprint(inv wire.Inventory) (string, error) {
 	keys := make([]wire.KeyInfo, len(inv.Keys))
 	copy(keys, inv.Keys)
@@ -73,6 +78,15 @@ func Fingerprint(inv wire.Inventory) (string, error) {
 	plugins := make([]wire.PluginInventory, len(inv.Plugins))
 	copy(plugins, inv.Plugins)
 	sort.Slice(plugins, func(i, j int) bool { return plugins[i].ID < plugins[j].ID })
+	for i := range plugins {
+		var err error
+		if plugins[i].Describe, err = sortedMembers(plugins[i].Describe); err != nil {
+			return "", err
+		}
+		if plugins[i].Discover, err = sortedMembers(plugins[i].Discover); err != nil {
+			return "", err
+		}
+	}
 	passwords := make([]wire.EncryptionPasswordInfo, len(inv.EncryptionPasswords))
 	copy(passwords, inv.EncryptionPasswords)
 	sort.Slice(passwords, func(i, j int) bool { return passwords[i].Fingerprint < passwords[j].Fingerprint })
@@ -82,4 +96,19 @@ func Fingerprint(inv wire.Inventory) (string, error) {
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// sortedMembers re-encodes a JSON value with every object's members sorted by
+// name, which encoding/json does for a map; numbers keep their text.
+func sortedMembers(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
 }

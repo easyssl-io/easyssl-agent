@@ -29,10 +29,10 @@ type copyStep struct {
 	data      []byte
 	mode      os.FileMode
 	uid, gid  int
-	// The source's directory, whose owner, group and mode a new destination
-	// directory takes.
-	dirMode        os.FileMode
-	dirUID, dirGID int
+	// The source's directory, whose group and mode, less write for group and
+	// others, a new destination directory takes; its owner is always root.
+	dirMode os.FileMode
+	dirGID  int
 }
 
 // pluginStep is one Plugin's `relocate` request.
@@ -222,7 +222,8 @@ func (s *session) copyFor(value, name string, bySource, byDest map[string]*copyS
 	if err := ownership(file, &step.mode, &step.uid, &step.gid); err != nil {
 		return nil, err
 	}
-	if err := ownership(filepath.Dir(file), &step.dirMode, &step.dirUID, &step.dirGID); err != nil {
+	var dirUID int
+	if err := ownership(filepath.Dir(file), &step.dirMode, &dirUID, &step.dirGID); err != nil {
 		return nil, err
 	}
 	kind := "certificate"
@@ -417,10 +418,22 @@ func (s *session) ensureDestDir() error {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o755); err != nil {
+	return s.own(dir, 0o755, 0, 0)
+}
+
+// own gives a directory the Agent just created its owner, group and mode
+// through one open descriptor, owner first, since changing the owner can clear
+// mode bits.
+func (s *session) own(dir string, mode os.FileMode, uid, gid int) error {
+	d, err := os.Open(dir)
+	if err != nil {
 		return err
 	}
-	return s.opts.Chown(dir, 0, 0)
+	defer d.Close()
+	if err := s.opts.Chown(d, uid, gid); err != nil {
+		return err
+	}
+	return d.Chmod(mode)
 }
 
 // safeDir refuses a directory a key must not be written into as root: a
@@ -450,6 +463,11 @@ func safeDir(dir string) error {
 // writeCopy writes one copy under a temporary name, sets its owner, group and
 // mode, then links it into place, which fails rather than replace a file that
 // appeared meanwhile; an identical one is taken as the copy.
+//
+// A new directory is root's even when the source's is a user's: its owner
+// could replace the temporary name with a symlink between two steps, and root
+// would then act on whatever file it names. The copy's owner and mode are set
+// through the open file for the same reason.
 func (s *session) writeCopy(c *copyStep) error {
 	dir := s.opts.Host.File(path.Dir(c.dest))
 	if _, err := os.Lstat(dir); err == nil {
@@ -457,13 +475,11 @@ func (s *session) writeCopy(c *copyStep) error {
 			return err
 		}
 	} else if errors.Is(err, fs.ErrNotExist) {
-		if err := os.Mkdir(dir, c.dirMode); err != nil {
+		mode := c.dirMode &^ 0o022
+		if err := os.Mkdir(dir, mode); err != nil {
 			return err
 		}
-		if err := os.Chmod(dir, c.dirMode); err != nil {
-			return err
-		}
-		if err := s.opts.Chown(dir, c.dirUID, c.dirGID); err != nil {
+		if err := s.own(dir, mode, 0, c.dirGID); err != nil {
 			return err
 		}
 	}
@@ -481,18 +497,25 @@ func (s *session) writeCopy(c *copyStep) error {
 		f.Close()
 		return err
 	}
+	// Owner before mode: changing the owner can clear mode bits.
+	if err := s.opts.Chown(f, c.uid, c.gid); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(c.mode); err != nil {
+		f.Close()
+		return err
+	}
 	if err := f.Sync(); err != nil {
 		f.Close()
 		return err
 	}
+	written, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
 	if err := f.Close(); err != nil {
-		return err
-	}
-	// Owner before mode: changing the owner can clear mode bits.
-	if err := s.opts.Chown(tmp, c.uid, c.gid); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, c.mode); err != nil {
 		return err
 	}
 	dest := s.opts.Host.File(c.dest)
@@ -501,6 +524,10 @@ func (s *session) writeCopy(c *copyStep) error {
 			return nil
 		}
 		return err
+	}
+	if linked, err := os.Lstat(dest); err != nil || !os.SameFile(linked, written) {
+		os.Remove(dest)
+		return msg.Err.T("migrate.copy_replaced", "{file} was replaced while it was being written", "file", c.dest)
 	}
 	d, err := os.Open(dir)
 	if err != nil {

@@ -56,8 +56,9 @@ type Options struct {
 	// HasACL reports whether the host file carries a POSIX access ACL, which
 	// a copy would not keep.
 	HasACL func(name string) bool
-	// Chown sets a file's owner and group.
-	Chown func(name string, uid, gid int) error
+	// Chown sets an open file's owner and group: never through a path, which
+	// someone could swap for a symlink.
+	Chown func(f *os.File, uid, gid int) error
 	// Report sends the host inventory to the Server, so the web console shows
 	// the moved certificates without waiting for the service's next check-in.
 	// It returns the Server it reported to.
@@ -75,7 +76,7 @@ func System(plugins *pluginmgr.Manager, logger *slog.Logger, report func(context
 			return runRelocate(ctx, p.Path, req, logger)
 		},
 		HasACL: hasACL,
-		Chown:  os.Lchown,
+		Chown:  (*os.File).Chown,
 		Report: report,
 		Logger: logger,
 	}

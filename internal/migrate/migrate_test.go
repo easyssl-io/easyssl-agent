@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"io/fs"
 	"math/big"
 	"net"
 	"os"
@@ -170,8 +171,8 @@ func (h host) options(r *run, obs *observer, input string) Options {
 			return "changed 2 lines\n", 0, nil
 		},
 		HasACL: func(string) bool { return false },
-		Chown: func(name string, uid, gid int) error {
-			rel, _ := filepath.Rel(h.root, name)
+		Chown: func(f *os.File, uid, gid int) error {
+			rel, _ := filepath.Rel(h.root, f.Name())
 			if strings.Contains(rel, ".tmp-") {
 				rel = filepath.Dir(rel) + "/<tmp>"
 			}
@@ -182,9 +183,16 @@ func (h host) options(r *run, obs *observer, input string) Options {
 	}
 }
 
+// The lineage is the test's user's, not root's, as one a user ran certbot for:
+// its copies keep that owner, in a directory that is root's.
 func TestMigrateMovesACertbotCertificate(t *testing.T) {
 	h := host{t: t, root: t.TempDir()}
 	certText, sum := h.lineage("example.com")
+	// Others may write the lineage's directory; never the copies'.
+	lineageDir := filepath.Join(h.root, "etc/letsencrypt/archive/example.com")
+	if err := os.Chmod(lineageDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
 	_, otherSum := h.lineage("other.example")
 	h.write("/etc/nginx/ssl/copy.pem", certText, 0o644)
 	h.write("/etc/nginx/ssl/copy.key", keyPEM, 0o600)
@@ -252,10 +260,18 @@ func TestMigrateMovesACertbotCertificate(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(h.root, "etc/ssl/easyssl/example.com")); len(entries) != 2 {
 		t.Fatalf("leftovers beside the copies: %v", entries)
 	}
+	if fi, err := os.Stat(filepath.Join(h.root, "etc/ssl/easyssl/example.com")); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("copies' directory mode = %v, %v", fi.Mode(), err)
+	}
+	var lineageMode os.FileMode
+	var lineageUID, lineageGID int
+	if err := ownership(lineageDir, &lineageMode, &lineageUID, &lineageGID); err != nil {
+		t.Fatal(err)
+	}
 	uid, gid := os.Getuid(), os.Getgid()
 	wantChowns := []chown{
 		{"/etc/ssl/easyssl", 0, 0},
-		{"/etc/ssl/easyssl/example.com", uid, gid},
+		{"/etc/ssl/easyssl/example.com", 0, lineageGID},
 		{"/etc/ssl/easyssl/example.com/<tmp>", uid, gid},
 		{"/etc/ssl/easyssl/example.com/<tmp>", uid, gid},
 	}
@@ -645,6 +661,42 @@ func TestUnsafeDestinationDirectoriesAreRefused(t *testing.T) {
 				t.Fatalf("wrote %d entries, relocated %v", len(entries), relocated)
 			}
 		})
+	}
+}
+
+// A temporary file replaced by a symlink while it is written, which only
+// whoever can write its directory could do, never makes root change the file
+// the symlink names, nor becomes a copy.
+func TestATemporaryFileReplacedBySymlinkChangesNothingOutside(t *testing.T) {
+	h := host{t: t, root: t.TempDir()}
+	_, sum := h.lineage("example.com")
+	h.write("/etc/shadow", "secret", 0o600)
+	victim := filepath.Join(h.root, "etc/shadow")
+	a := target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "", sum, nil,
+		ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem"))
+	relocated := false
+	opts := h.options(&run{}, &observer{answers: [][]pluginmgr.Observation{{nginx("0.2.0", a)}}}, "1\ny\n")
+	opts.Relocate = func(context.Context, pluginmgr.Installed, plugincontract.RelocateRequest) (string, int, error) {
+		relocated = true
+		return "", 0, nil
+	}
+	opts.Chown = func(f *os.File, uid, gid int) error {
+		if strings.Contains(f.Name(), ".tmp-") {
+			if err := os.Remove(f.Name()); err != nil {
+				return err
+			}
+			return os.Symlink(victim, f.Name())
+		}
+		return nil
+	}
+	if err := Run(context.Background(), opts); err == nil {
+		t.Fatal("a replaced copy was accepted")
+	}
+	if fi, err := os.Stat(victim); err != nil || fi.Mode().Perm() != 0o600 || h.read("/etc/shadow") != "secret" {
+		t.Fatalf("the symlink's target changed: %v, %v", fi.Mode(), err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.root, "etc/ssl/easyssl/example.com/certificate.pem")); !errors.Is(err, fs.ErrNotExist) || relocated {
+		t.Fatalf("copy left: %v, relocated %v", err, relocated)
 	}
 }
 
