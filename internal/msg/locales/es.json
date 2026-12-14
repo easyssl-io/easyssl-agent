@@ -117,6 +117,7 @@
     "other": "✓ Se copiaron {n} archivos en {dir}."
   },
   "migrate.copy_failed": "al copiar {from} a {to}: {err}. No se cambió ninguna configuración; las copias ya hechas quedan en {dir}.",
+  "migrate.copy_replaced": "{file} se reemplazó mientras se escribía",
   "migrate.group.cannot": "No se pueden mover con este comando:",
   "migrate.group.fix_first": "Corrige primero, porque su Plugin informa algo más que el directorio de certbot:",
   "migrate.group.lineage": "certificado {lineage} de certbot en {dir}:",
