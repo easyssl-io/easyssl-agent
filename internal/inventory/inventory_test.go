@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -70,5 +71,35 @@ func TestEncryptionPasswordsChangeTheFingerprint(t *testing.T) {
 	f2, _ := Fingerprint(other)
 	if f1 == none || f1 != f2 {
 		t.Fatalf("passwords did not change the fingerprint, or their order did: %s %s %s", none, f1, f2)
+	}
+}
+
+// A Plugin that prints the same answer with its members in another order, at
+// any depth, has not changed; a changed value or array order has.
+func TestPluginAnswerMemberOrderDoesNotChangeTheFingerprint(t *testing.T) {
+	with := func(describe, discover string) string {
+		t.Helper()
+		f, err := Fingerprint(wire.Inventory{Plugins: []wire.PluginInventory{{
+			ID: "third-party", SHA256: "d1", Describe: json.RawMessage(describe), Discover: json.RawMessage(discover),
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	base := with(`{"name":"x","version":"1.0","declarations":[{"key":"a","kind":"path"}]}`,
+		`{"discoveredTargets":[{"name":"t1","settings":{"a":"/x","b":2.50}},{"name":"t2","settings":{}}]}`)
+	reordered := with(`{"declarations":[{"kind":"path","key":"a"}],"version":"1.0","name":"x"}`,
+		`{ "discoveredTargets": [ {"settings":{"b":2.50,"a":"/x"},"name":"t1"}, {"settings":{},"name":"t2"} ] }`)
+	if base != reordered {
+		t.Fatalf("member order changed the fingerprint: %s vs %s", base, reordered)
+	}
+	if v := with(`{"name":"x","version":"1.0","declarations":[{"key":"a","kind":"path"}]}`,
+		`{"discoveredTargets":[{"name":"t1","settings":{"a":"/y","b":2.50}},{"name":"t2","settings":{}}]}`); v == base {
+		t.Fatal("a changed setting did not change the fingerprint")
+	}
+	if v := with(`{"name":"x","version":"1.0","declarations":[{"key":"a","kind":"path"}]}`,
+		`{"discoveredTargets":[{"name":"t2","settings":{}},{"name":"t1","settings":{"a":"/x","b":2.50}}]}`); v == base {
+		t.Fatal("reordered Targets did not change the fingerprint")
 	}
 }
