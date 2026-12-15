@@ -25,8 +25,8 @@ import (
 type Client struct {
 	baseURL string
 	http    *http.Client
-	// downloads carries Plugin artifacts, which take longer than an API call
-	// and must never leave the Server's origin.
+	// downloads carries Plugin and Agent artifacts, which take longer than an
+	// API call.
 	downloads *http.Client
 }
 
@@ -41,19 +41,11 @@ func New(baseURL string) (*Client, error) {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		http: &http.Client{
 			Timeout:       30 * time.Second,
-			CheckRedirect: noSchemeChange,
+			CheckRedirect: stayOnTheServer,
 		},
 		downloads: &http.Client{
-			Timeout: 10 * time.Minute,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if err := noSchemeChange(req, via); err != nil {
-					return err
-				}
-				if !sameOrigin(via[0].URL, req.URL) {
-					return http.ErrUseLastResponse
-				}
-				return nil
-			},
+			Timeout:       10 * time.Minute,
+			CheckRedirect: stayOnTheServer,
 		},
 	}, nil
 }
@@ -231,8 +223,8 @@ func (c *Client) SubscribeCommands(ctx context.Context, token string, onConnect 
 	// No timeout: the stream is meant to stay open, and the shared 30s client
 	// would sever it. The redirect policy still applies, because this request
 	// carries the bearer token like any other, and a client built bare here would
-	// be the one path that followed a downgrade with it.
-	res, err := (&http.Client{CheckRedirect: noSchemeChange}).Do(req)
+	// be the one path that followed a redirect off the Server with it.
+	res, err := (&http.Client{CheckRedirect: stayOnTheServer}).Do(req)
 	if err != nil {
 		return err
 	}
@@ -384,8 +376,4 @@ func (c *Client) Download(ctx context.Context, ref string) (io.ReadCloser, error
 		return nil, msg.Err.T("plugin.install.http_status", "the Server answered {status} for the artifact", "status", res.Status)
 	}
 	return res.Body, nil
-}
-
-func sameOrigin(a, b *url.URL) bool {
-	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }

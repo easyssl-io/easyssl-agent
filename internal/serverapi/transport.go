@@ -94,30 +94,64 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// noSchemeChange refuses a redirect that moves to a different scheme than the
-// one the request started on.
+// stayOnTheServer refuses a redirect that leaves the origin the request
+// started on: another scheme, host or port. Every client this package builds
+// uses it, because the Agent talks only to the Server it is registered to.
 //
-// Go strips the Authorization header when a redirect crosses to an unrelated
-// host, but it does not look at the scheme: shouldCopyHeaderOnRedirect compares
-// hostnames only, so https://server → http://server is same-host, keeps the
-// bearer token, and sends it in the clear. Exploiting that takes a compromised
-// Server or a network attacker who can inject a 302, which are precisely the
-// two the encryption is there for.
+// The scheme is checked first, and on its own, because Go strips the
+// Authorization header when a redirect crosses to an unrelated host but does
+// not look at the scheme: shouldCopyHeaderOnRedirect compares hostnames only,
+// so https://server → http://server is same-host, keeps the bearer token, and
+// sends it in the clear. Exploiting that takes a compromised Server or a
+// network attacker who can inject a 302, which are precisely the two the
+// encryption is there for. A redirect the other way, http → https, is refused
+// too, because it means the configured URL is wrong: silently upgrading would
+// leave the first request of every future call going out in the clear, with
+// nothing on screen saying so.
 //
-// A redirect the other way, http → https, is refused too, because it means the
-// configured URL is wrong: silently upgrading would leave the first request of
-// every future call going out in the clear, with nothing on screen saying so.
-func noSchemeChange(req *http.Request, via []*http.Request) error {
+// Another host gets no request either, although Go would drop the token on the
+// way: a 307 or 308 answer to a POST resends its body there (a certificate
+// signing request, a Deployment's result, an Encrypted key), and any request
+// tells it the host's address and versions. A Server that answers such a
+// redirect is one whose configured URL is not where it is served, the same
+// mistake as above.
+func stayOnTheServer(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 {
 		return nil
 	}
-	if from := via[0].URL.Scheme; req.URL.Scheme != from {
+	from := via[0].URL
+	if req.URL.Scheme != from.Scheme {
 		return msg.Err.T("server.redirect.scheme_change", "refusing a redirect from {from} to {to}: it changes the scheme to {scheme}",
-			"from", via[0].URL.Redacted(), "to", req.URL.Redacted(), "scheme", req.URL.Scheme)
+			"from", from.Redacted(), "to", req.URL.Redacted(), "scheme", req.URL.Scheme)
+	}
+	if !sameOrigin(from, req.URL) {
+		return msg.Err.T("server.redirect.other_origin", "refusing a redirect from {from} to {to}: it leaves the Server",
+			"from", from.Redacted(), "to", req.URL.Redacted())
 	}
 	// Go's own limit still applies on top of this one.
 	if len(via) >= 10 {
 		return msg.Err.T("server.redirect.too_many", "stopped after {count} redirects", "count", len(via))
 	}
 	return nil
+}
+
+// sameOrigin reports whether two URLs share scheme, host and port, a port left
+// out counting as its scheme's default.
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		originPort(a) == originPort(b)
+}
+
+func originPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }

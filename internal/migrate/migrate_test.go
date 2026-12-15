@@ -216,7 +216,8 @@ func TestMigrateMovesACertbotCertificate(t *testing.T) {
 		ref("ssl_certificate", site, 3, "/etc/ssl/easyssl/example.com/certificate.pem"),
 		ref("ssl_certificate_key", site, 4, "/etc/ssl/easyssl/example.com/key.pem"),
 	}
-	obs := &observer{answers: [][]pluginmgr.Observation{{before}, {nginx("0.2.0", after, fixFirst, hookCopy)}}}
+	// Asked again before copying and before relocating, then after.
+	obs := &observer{answers: [][]pluginmgr.Observation{{before}, {before}, {before}, {nginx("0.2.0", after, fixFirst, hookCopy)}}}
 
 	r := &run{}
 	if err := Run(context.Background(), h.options(r, obs, "1\ny\n")); err != nil {
@@ -295,6 +296,79 @@ func TestMigrateMovesACertbotCertificate(t *testing.T) {
 	}
 }
 
+// certbot renews the lineage after the plan was read: while the confirmation
+// waits, or while the copies are written. Its Plugin then reports the line
+// reading `fullchain2.pem`, and the move would put `fullchain1.pem` back.
+func TestARenewalAfterThePlanChangesNoConfiguration(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// asked is how many Observe calls answer with the plan's state.
+		asked  int
+		copied bool
+	}{
+		"while confirming": {asked: 1},
+		"while copying":    {asked: 2, copied: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := host{t: t, root: t.TempDir()}
+			_, sum := h.lineage("example.com")
+			renewed, renewedSum := cert(t, "example.com", []string{"example.com"}, nil)
+			h.write("/etc/letsencrypt/archive/example.com/fullchain2.pem", renewed, 0o644)
+			h.write("/etc/letsencrypt/archive/example.com/privkey2.pem", keyPEM+keyPEM, 0o600)
+			refs := []plugincontract.Reference{
+				ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem"),
+				ref("ssl_certificate_key", "/etc/nginx/a", 2, "/etc/letsencrypt/live/example.com/privkey.pem"),
+			}
+			before := nginx("0.2.0", target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "/etc/letsencrypt/archive/example.com/privkey1.pem", sum, nil, refs...))
+			after := nginx("0.2.0", target("/etc/letsencrypt/archive/example.com/fullchain2.pem", "/etc/letsencrypt/archive/example.com/privkey2.pem", renewedSum, nil, refs...))
+			var answers [][]pluginmgr.Observation
+			for range tc.asked {
+				answers = append(answers, []pluginmgr.Observation{before})
+			}
+			r := &run{}
+			err := Run(context.Background(), h.options(r, &observer{answers: append(answers, []pluginmgr.Observation{after})}, "1\ny\n"))
+			if err == nil || err.Error() != "/etc/nginx/a:1 no longer reads what was copied for /etc/letsencrypt/live/example.com/fullchain.pem, as after certbot renews it, so no configuration was changed; run this command again." {
+				t.Fatalf("err = %v\n%s", err, r.out.String())
+			}
+			if len(r.relocated) > 0 || r.reported {
+				t.Fatal("the configuration was changed")
+			}
+			if _, err := os.Stat(filepath.Join(h.root, DestDir, "example.com/certificate.pem")); (err == nil) != tc.copied {
+				t.Fatalf("copied = %v, want %v", err == nil, tc.copied)
+			}
+		})
+	}
+}
+
+// A line the Plugin no longer reports, or a Plugin that no longer answers,
+// cannot be checked, so nothing is changed either.
+func TestARecheckThatCannotConfirmTheSourcesChangesNothing(t *testing.T) {
+	failing := nginx("0.2.0")
+	failing.Err = errors.New("nginx -T failed")
+	for name, tc := range map[string]struct {
+		now  []pluginmgr.Observation
+		want string
+	}{
+		"line gone":      {[]pluginmgr.Observation{nginx("0.2.0")}, "/etc/nginx/a:1 no longer reads what was copied for"},
+		"plugin failing": {[]pluginmgr.Observation{failing}, "The nginx Plugin could not be asked again what its configuration reads, so no configuration was changed: nginx -T failed"},
+		"plugin removed": {[]pluginmgr.Observation{}, "The nginx Plugin could not be asked again what its configuration reads, so no configuration was changed: it is no longer installed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := host{t: t, root: t.TempDir()}
+			_, sum := h.lineage("example.com")
+			a := nginx("0.2.0", target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "/etc/letsencrypt/archive/example.com/privkey1.pem", sum, nil,
+				ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem")))
+			r := &run{}
+			err := Run(context.Background(), h.options(r, &observer{answers: [][]pluginmgr.Observation{{a}, tc.now}}, "1\ny\n"))
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(h.root, DestDir)); err == nil || len(r.relocated) > 0 {
+				t.Fatal("something was changed")
+			}
+		})
+	}
+}
+
 func TestALineageStillUsedIsListedInsteadOfDeleted(t *testing.T) {
 	h := host{t: t, root: t.TempDir()}
 	_, sum := h.lineage("example.com")
@@ -311,6 +385,57 @@ func TestALineageStillUsedIsListedInsteadOfDeleted(t *testing.T) {
 	if !strings.Contains(out, "certbot's certificate example.com is still used by:\n    /etc/nginx/a:1  /etc/letsencrypt/live/example.com/fullchain.pem") ||
 		strings.Contains(out, "certbot delete") {
 		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// A Plugin that failed, or whose discovery says it left something out, when the
+// host is read after the move may still read the lineage: no command to stop
+// certbot renewing it is given, and that Plugin is named.
+func TestALineageIsNotDeletedWhileAPluginIsUnchecked(t *testing.T) {
+	apache := func(o pluginmgr.Observation) pluginmgr.Observation {
+		o.Installed = pluginmgr.Installed{ID: "apache", Path: "/var/lib/easyssl/plugins/apache"}
+		return o
+	}
+	failed := apache(pluginmgr.Observation{FailedOp: "discover", Err: errors.New("exit status 1")})
+	partial := apache(nginx("0.2.0"))
+	partial.Discover.Warnings = []l10n.Text{{"en": "`pid 42`: Apache rejects its configuration, so nothing from it is reported"}}
+	for name, tc := range map[string]struct {
+		after pluginmgr.Observation
+		want  []string
+	}{
+		"failed":  {failed, []string{"The apache Plugin did not answer `discover`: exit status 1"}},
+		"partial": {partial, []string{"The apache Plugin did not report everything it found:", "    - `pid 42`: Apache rejects its configuration"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := host{t: t, root: t.TempDir()}
+			_, sum := h.lineage("example.com")
+			moved := target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "/etc/letsencrypt/archive/example.com/privkey1.pem", sum, nil,
+				ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem"),
+				ref("ssl_certificate_key", "/etc/nginx/a", 2, "/etc/letsencrypt/live/example.com/privkey.pem"))
+			after := target("/etc/ssl/easyssl/example.com/certificate.pem", "/etc/ssl/easyssl/example.com/key.pem", sum, nil,
+				ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/ssl/easyssl/example.com/certificate.pem"),
+				ref("ssl_certificate_key", "/etc/nginx/a", 2, "/etc/ssl/easyssl/example.com/key.pem"))
+			before := []pluginmgr.Observation{nginx("0.2.0", moved), apache(nginx("0.2.0"))}
+			obs := &observer{answers: [][]pluginmgr.Observation{before, before, before, {nginx("0.2.0", after), tc.after}}}
+			r := &run{}
+			if err := Run(context.Background(), h.options(r, obs, "1\ny\n")); err != nil {
+				t.Fatalf("migrate: %v\n%s", err, r.out.String())
+			}
+			out := r.out.String()
+			if len(r.relocated) != 1 {
+				t.Fatalf("relocated %d times:\n%s", len(r.relocated), out)
+			}
+			for _, want := range append(tc.want,
+				"No Plugin that answered reads certbot's certificate example.com any more, but the Plugins above may.",
+				"check that nothing uses /etc/letsencrypt/live/example.com/ before") {
+				if !strings.Contains(out, want) {
+					t.Fatalf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "certbot delete") {
+				t.Fatalf("the delete command was given:\n%s", out)
+			}
+		})
 	}
 }
 

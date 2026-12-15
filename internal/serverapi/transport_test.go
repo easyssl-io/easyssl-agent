@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -108,7 +109,7 @@ func TestARedirectMayNotChangeTheScheme(t *testing.T) {
 		// The TLS server uses a certificate no root pool trusts, so the
 		// transport comes from httptest's own client. Only CheckRedirect is
 		// under test, and it is set exactly as New sets it.
-		http: &http.Client{Transport: from.Client().Transport, CheckRedirect: noSchemeChange},
+		http: &http.Client{Transport: from.Client().Transport, CheckRedirect: stayOnTheServer},
 	}
 	err := c.do(context.Background(), http.MethodGet, wire.RouteAgentMe, "esat_secret", nil, new(wire.RegistrationStatus))
 	if err == nil {
@@ -123,7 +124,7 @@ func TestARedirectMayNotChangeTheScheme(t *testing.T) {
 }
 
 // The scenario test above builds its client by hand, so it proves only that
-// noSchemeChange works, not that anything uses it. These two run through the
+// stayOnTheServer works, not that anything uses it. These two run through the
 // real constructors, because dropping CheckRedirect from either is otherwise
 // silent: every other test keeps passing while the Agent follows a downgrade
 // carrying its bearer token.
@@ -187,6 +188,87 @@ func TestARedirectWithinTheSameSchemeIsFollowed(t *testing.T) {
 	}
 	if out.Status != wire.AgentStatusActive {
 		t.Errorf("status = %q, want %q", out.Status, wire.AgentStatusActive)
+	}
+}
+
+// Every client New builds refuses a redirect to another origin, even within
+// one scheme, and the other origin receives nothing: not the catalog request,
+// not an artifact request, not a POST's body resent by a 307, not the event
+// stream. Both servers are loopback http, so only the port differs.
+func TestNoRequestLeavesTheServer(t *testing.T) {
+	cases := map[string]func(*Client) error{
+		"API call": func(c *Client) error {
+			return c.do(context.Background(), http.MethodPost, wire.RouteAgentMe, "esat_secret", map[string]string{"csr": "secret"}, nil)
+		},
+		"event stream": func(c *Client) error {
+			return c.SubscribeCommands(context.Background(), "esat_secret", nil, func() {})
+		},
+		"catalog": func(c *Client) error {
+			_, err := c.Catalog(context.Background())
+			return err
+		},
+		"artifact": func(c *Client) error {
+			body, err := c.Download(context.Background(), "/api/v1/download/plugins/x/linux/amd64")
+			if err == nil {
+				body.Close()
+			}
+			return err
+		},
+	}
+	for name, call := range cases {
+		t.Run(name, func(t *testing.T) {
+			var reached []string
+			other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached = append(reached, r.Method+" "+r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer other.Close()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+			}))
+			defer srv.Close()
+
+			c, err := New(srv.URL)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			err = call(c)
+			if err == nil || !strings.Contains(err.Error(), "leaves the Server") {
+				t.Errorf("error = %v, want a refused redirect off the Server", err)
+			}
+			if len(reached) != 0 {
+				t.Errorf("the other origin received %v", reached)
+			}
+		})
+	}
+}
+
+// One origin spelled with and without its default port is one origin.
+func TestSameOriginCountsTheDefaultPort(t *testing.T) {
+	same := [][2]string{
+		{"https://server.example", "https://server.example:443/x"},
+		{"https://Server.Example", "https://server.example"},
+		{"http://localhost", "http://localhost:80"},
+	}
+	for _, p := range same {
+		a, _ := url.Parse(p[0])
+		b, _ := url.Parse(p[1])
+		if !sameOrigin(a, b) {
+			t.Errorf("sameOrigin(%s, %s) = false, want true", p[0], p[1])
+		}
+	}
+	differ := [][2]string{
+		{"https://server.example", "https://server.example:8443"},
+		{"https://server.example", "https://other.example"},
+		{"https://server.example", "http://server.example:443"},
+	}
+	for _, p := range differ {
+		a, _ := url.Parse(p[0])
+		b, _ := url.Parse(p[1])
+		if sameOrigin(a, b) {
+			t.Errorf("sameOrigin(%s, %s) = true, want false", p[0], p[1])
+		}
 	}
 }
 
