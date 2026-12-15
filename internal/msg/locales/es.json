@@ -92,8 +92,11 @@
   "main.unknown_command": "comando desconocido \"{command}\"",
   "main.usage": "uso: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|encryption-password|completion|language|version> [flags]",
   "migrate.advise.delete": "Nada de lo que leen los Plugins usa ya el certificado {lineage} de certbot. easySSL solo ve lo que leen sus Plugins, así que comprueba que nada más use {live} antes de que certbot deje de renovarlo con:",
+  "migrate.advise.plugin_failed": "El Plugin {plugin} no respondió a `{op}`: {err}",
+  "migrate.advise.plugin_partial": "El Plugin {plugin} no informó todo lo que encontró:",
   "migrate.advise.still_used": "El certificado {lineage} de certbot aún lo usa:",
   "migrate.advise.unchecked": "No se pudo comprobar qué usa aún los certificados de certbot: {err}",
+  "migrate.advise.withheld": "Ningún Plugin que respondió lee ya el certificado {lineage} de certbot, pero los Plugins de arriba podrían leerlo. Corrige lo que informan y comprueba que nada use {live} antes de que certbot deje de renovarlo.",
   "migrate.cannot.acl": "{file} tiene una ACL POSIX, que una copia no conservaría. Cópialo tú, conservando la ACL, y apunta la configuración a la copia.",
   "migrate.cannot.no_references": "El Plugin {plugin} no informa ninguna línea de configuración que lo nombre, así que no hay nada que cambiar.",
   "migrate.cannot.truncated": {

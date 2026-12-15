@@ -388,6 +388,57 @@ func TestALineageStillUsedIsListedInsteadOfDeleted(t *testing.T) {
 	}
 }
 
+// A Plugin that failed, or whose discovery says it left something out, when the
+// host is read after the move may still read the lineage: no command to stop
+// certbot renewing it is given, and that Plugin is named.
+func TestALineageIsNotDeletedWhileAPluginIsUnchecked(t *testing.T) {
+	apache := func(o pluginmgr.Observation) pluginmgr.Observation {
+		o.Installed = pluginmgr.Installed{ID: "apache", Path: "/var/lib/easyssl/plugins/apache"}
+		return o
+	}
+	failed := apache(pluginmgr.Observation{FailedOp: "discover", Err: errors.New("exit status 1")})
+	partial := apache(nginx("0.2.0"))
+	partial.Discover.Warnings = []l10n.Text{{"en": "`pid 42`: Apache rejects its configuration, so nothing from it is reported"}}
+	for name, tc := range map[string]struct {
+		after pluginmgr.Observation
+		want  []string
+	}{
+		"failed":  {failed, []string{"The apache Plugin did not answer `discover`: exit status 1"}},
+		"partial": {partial, []string{"The apache Plugin did not report everything it found:", "    - `pid 42`: Apache rejects its configuration"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := host{t: t, root: t.TempDir()}
+			_, sum := h.lineage("example.com")
+			moved := target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "/etc/letsencrypt/archive/example.com/privkey1.pem", sum, nil,
+				ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem"),
+				ref("ssl_certificate_key", "/etc/nginx/a", 2, "/etc/letsencrypt/live/example.com/privkey.pem"))
+			after := target("/etc/ssl/easyssl/example.com/certificate.pem", "/etc/ssl/easyssl/example.com/key.pem", sum, nil,
+				ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/ssl/easyssl/example.com/certificate.pem"),
+				ref("ssl_certificate_key", "/etc/nginx/a", 2, "/etc/ssl/easyssl/example.com/key.pem"))
+			before := []pluginmgr.Observation{nginx("0.2.0", moved), apache(nginx("0.2.0"))}
+			obs := &observer{answers: [][]pluginmgr.Observation{before, before, before, {nginx("0.2.0", after), tc.after}}}
+			r := &run{}
+			if err := Run(context.Background(), h.options(r, obs, "1\ny\n")); err != nil {
+				t.Fatalf("migrate: %v\n%s", err, r.out.String())
+			}
+			out := r.out.String()
+			if len(r.relocated) != 1 {
+				t.Fatalf("relocated %d times:\n%s", len(r.relocated), out)
+			}
+			for _, want := range append(tc.want,
+				"No Plugin that answered reads certbot's certificate example.com any more, but the Plugins above may.",
+				"check that nothing uses /etc/letsencrypt/live/example.com/ before") {
+				if !strings.Contains(out, want) {
+					t.Fatalf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "certbot delete") {
+				t.Fatalf("the delete command was given:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestCancelingChangesNothing(t *testing.T) {
 	for name, input := range map[string]string{"no choice": "\n", "closed input": "", "declined": "1\nn\n", "invalid then cancel": "7\nx\n\n"} {
 		t.Run(name, func(t *testing.T) {

@@ -627,7 +627,10 @@ func (s *session) relocateAll(ctx context.Context, m *migration) int {
 
 // advise reads the host again and, for each certbot lineage a chosen
 // certificate came from, prints how to stop certbot renewing it once nothing
-// the Plugins read uses it, or what still does.
+// the Plugins read uses it, or what still does. A Plugin that failed, or whose
+// discovery warns about something it could not report, may still read the
+// lineage, so then no command is given: its warnings are free text, and none
+// can be told apart from one that hides a use.
 func (s *session) advise(ctx context.Context, chosen []*item) {
 	var lineages []acmeclients.Lineage
 	seen := map[string]bool{}
@@ -646,6 +649,21 @@ func (s *session) advise(ctx context.Context, chosen []*item) {
 		return
 	}
 	rule := s.opts.Host.Scan(nil)
+	var unchecked []string
+	for _, o := range obs {
+		if o.Err != nil {
+			unchecked = append(unchecked, msg.T("migrate.advise.plugin_failed", "The {plugin} Plugin did not answer `{op}`: {err}",
+				"plugin", o.ID, "op", o.FailedOp, "err", o.Err))
+			continue
+		}
+		if len(o.Discover.Warnings) > 0 {
+			unchecked = append(unchecked, msg.T("migrate.advise.plugin_partial", "The {plugin} Plugin did not report everything it found:", "plugin", o.ID))
+			for _, w := range o.Discover.Warnings {
+				unchecked = append(unchecked, "    - "+w.In(msg.Language()))
+			}
+		}
+	}
+	uncheckedSaid := false
 	for _, l := range lineages {
 		var still []string
 		for _, o := range obs {
@@ -670,6 +688,18 @@ func (s *session) advise(ctx context.Context, chosen []*item) {
 			for _, line := range still {
 				s.say("    " + line)
 			}
+			continue
+		}
+		if len(unchecked) > 0 {
+			if !uncheckedSaid {
+				uncheckedSaid = true
+				for _, line := range unchecked {
+					s.say(line)
+				}
+			}
+			s.say(msg.T("migrate.advise.withheld",
+				"No Plugin that answered reads certbot's certificate {lineage} any more, but the Plugins above may. Fix what they report and check that nothing uses {live} before you stop certbot renewing it.",
+				"lineage", l.Name, "live", l.LiveDir+"/"))
 			continue
 		}
 		s.say(msg.T("migrate.advise.delete",
