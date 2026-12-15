@@ -3,6 +3,19 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.13
+
+Built against `easyssl-contract` 0.2.6. Every request to the Server, the API
+calls, the event stream, the Marketplace catalog and artifact downloads,
+refuses a redirect that leaves the Server's origin, not only one that changes
+the scheme, so a request body is never resent to another host. `migrate` asks
+the Plugins again, after the confirmation and after writing the copies, what
+each line it changes reads, and stops when certbot renewed a source in the
+meantime instead of putting the previous certificate back in service. After a
+migration, `certbot delete` is no longer suggested for a lineage while a Plugin
+failed or warned that it could not read part of the configuration; the advice
+names those Plugins and says to check the lineage first.
+
 ## 0.2.12
 
 Built against `easyssl-contract` 0.2.6. `migrate` makes every directory it
