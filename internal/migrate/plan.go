@@ -156,6 +156,72 @@ func (s *session) checkDests(m *migration) error {
 	return nil
 }
 
+// checkSources asks the Plugins again what each line the plan changes reads,
+// and refuses when one no longer reads the content copied for it, so a reload
+// never puts back the certificate certbot replaced after the plan was read.
+// Only the Plugin knows which file a line reads: it resolves a relative value
+// against its own configuration's base, and reports the setting already
+// resolved, so `archive/<name>/fullchain1.pem` stays unchanged on a renewal
+// while `live/<name>/fullchain.pem` moves on to `fullchain2.pem`.
+func (s *session) checkSources(ctx context.Context, m *migration) error {
+	obs, err := s.opts.Plugins.Observe(ctx)
+	if err != nil {
+		return msg.Err.T("migrate.recheck.failed", "What the configuration reads now could not be checked, so no configuration was changed: {err}", "err", err)
+	}
+	byDest := map[string]*copyStep{}
+	for _, c := range m.copies {
+		byDest[c.dest] = c
+	}
+	for _, ps := range m.plugins {
+		var now *pluginmgr.Observation
+		for i := range obs {
+			if obs[i].ID == ps.obs.ID {
+				now = &obs[i]
+			}
+		}
+		if now == nil || now.Err != nil {
+			cause := msg.Err.T("migrate.recheck.not_installed", "it is no longer installed")
+			if now != nil {
+				cause = now.Err
+			}
+			return msg.Err.T("migrate.recheck.unobserved", "The {plugin} Plugin could not be asked again what its configuration reads, so no configuration was changed: {err}",
+				"plugin", ps.obs.ID, "err", cause)
+		}
+		reads := map[plugincontract.Reference]string{}
+		for _, t := range now.Discover.DiscoveredTargets {
+			for _, r := range t.References {
+				reads[r] = t.Settings[r.Setting]
+			}
+		}
+		to := map[string]string{}
+		for _, mv := range ps.req.Moves {
+			to[mv.From] = mv.To
+		}
+		for _, r := range ps.req.References {
+			src, ok := reads[r]
+			if !ok || !s.holds(src, byDest[to[r.Value]].data) {
+				return msg.Err.T("migrate.recheck.changed",
+					"{file}:{line} no longer reads what was copied for {value}, as after certbot renews it, so no configuration was changed; run this command again.",
+					"file", r.File, "line", r.Line, "value", r.Value)
+			}
+		}
+	}
+	return nil
+}
+
+// holds reports whether the host path p leads to a file with exactly data.
+func (s *session) holds(p string, data []byte) bool {
+	if p == "" {
+		return false
+	}
+	real, err := s.opts.Host.Resolve(p)
+	if err != nil {
+		return false
+	}
+	existing, err := os.ReadFile(s.opts.Host.File(real))
+	return err == nil && bytes.Equal(existing, data)
+}
+
 // isCopy reports whether the host file dest is exactly what writeCopy would
 // have written for c: a regular file, not a symlink, with its content, owner,
 // group and mode.

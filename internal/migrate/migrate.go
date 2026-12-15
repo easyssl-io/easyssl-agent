@@ -172,10 +172,18 @@ func Run(ctx context.Context, opts Options) error {
 	if !msg.Yes(s.prompt(msg.T("migrate.confirm", "Copy the files and change these lines? [y/N] "))) {
 		return ErrNothingChanged
 	}
+	// certbot may have renewed a certificate while the confirmation waited,
+	// and again while the copies were written.
+	if err := s.checkSources(ctx, p); err != nil {
+		return err
+	}
 	if err := s.copyAll(p); err != nil {
 		return err
 	}
 	if err := s.checkDests(p); err != nil {
+		return err
+	}
+	if err := s.checkSources(ctx, p); err != nil {
 		return err
 	}
 	failed := s.relocateAll(ctx, p)
