@@ -269,6 +269,7 @@
   "server_url.no_scheme": "\"{url}\" no es una URL de Servidor; debe empezar con https://, como en https://server.example.com",
   "server_url.not_encrypted": "\"{url}\" no está cifrada, y este Agente enviaría por ella, sin cifrar, la clave de registro, su token y cada clave privada que instale; usa https://{host} (http solo se permite hacia localhost, para un Servidor que se ejecuta en esta máquina)",
   "server_url.unparsable": "\"{url}\" no es una URL: {err}",
+  "server.redirect.other_origin": "se rechaza una redirección de {from} a {to}: sale del Servidor",
   "server.redirect.scheme_change": "se rechaza una redirección de {from} a {to}: cambia el esquema a {scheme}",
   "server.redirect.too_many": "se detuvo después de {count} redirecciones",
   "server.refused.no_text": "el Servidor respondió {status} ({code})",
