@@ -101,12 +101,15 @@ type Lineage struct {
 }
 
 // DeleteCommand is the certbot command that stops renewing the lineage,
-// naming the directory when it is not certbot's default.
+// naming the directory when it is not certbot's default. Both values are read
+// from the host and the operator pastes the command as root, so each is
+// quoted as one shell word.
 func (l Lineage) DeleteCommand() string {
+	name := plugincontract.ShellQuote(l.Name)
 	if l.Dir == DefaultCertbotDir {
-		return "certbot delete --cert-name " + l.Name
+		return "certbot delete --cert-name " + name
 	}
-	return "certbot delete --config-dir " + l.Dir + " --cert-name " + l.Name
+	return "certbot delete --config-dir " + plugincontract.ShellQuote(l.Dir) + " --cert-name " + name
 }
 
 // contains reports whether p lies in one of the lineage's own directories.
