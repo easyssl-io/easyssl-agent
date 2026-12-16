@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -50,22 +51,21 @@ type migration struct {
 // written, so the confirmation shows exactly what will happen.
 func (s *session) plan(chosen, items []*item) (*migration, error) {
 	m := &migration{}
-	bySource := map[string]*copyStep{}
 	byDest := map[string]*copyStep{}
 	byPlugin := map[*pluginmgr.Observation]*pluginStep{}
 	picked := map[*pluginmgr.Observation]map[int]bool{}
 
 	for _, it := range chosen {
 		name := s.name(it)
+		steps, err := s.copiesFor(it, name, byDest)
+		if err != nil {
+			return nil, err
+		}
 		dest := map[string]string{} // setting key -> copy
 		for _, d := range it.obs.Describe.Declarations {
-			value := it.target.Settings[d.Key]
-			if d.Type != plugincontract.SettingTypePath || value == "" {
+			step, ok := steps[d.Key]
+			if !ok {
 				continue
-			}
-			step, err := s.copyFor(value, name, bySource, byDest)
-			if err != nil {
-				return nil, err
 			}
 			if _, ok := byDest[step.dest]; !ok {
 				byDest[step.dest] = step
@@ -268,16 +268,106 @@ func containsMove(moves []plugincontract.Move, from string) bool {
 	return false
 }
 
-// copyFor is the copy of the file a setting names: one already planned for
-// the same file or the same content, else the next free name of its kind under
-// the certificate's directory, reusing an identical file already there.
-func (s *session) copyFor(value, name string, bySource, byDest map[string]*copyStep) (*copyStep, error) {
+// copiesFor is the copies of the files a Target's settings name, by setting.
+// They take one number together, `certificate-2.pem` with `key-2.pem`, which
+// they share with another Target of this run, or take over from an earlier
+// run, only when every file under it is the same; otherwise the next number
+// is tried. A key is therefore never shared by two certificates, as it would
+// be when two lineages hold one key: a Deployment to either would write a new
+// key the other's certificate no longer matches.
+func (s *session) copiesFor(it *item, name string, byDest map[string]*copyStep) (map[string]*copyStep, error) {
+	var files []*copyStep
+	var bases []string
+	bySetting := map[string]int{}
+	kinds := map[string]int{}
+	for _, d := range it.obs.Describe.Declarations {
+		value := it.target.Settings[d.Key]
+		if d.Type != plugincontract.SettingTypePath || value == "" {
+			continue
+		}
+		step, err := s.source(value)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(files, func(f *copyStep) bool { return bytes.Equal(f.data, step.data) })
+		if i < 0 {
+			kind := "certificate"
+			if holdsPrivateKey(step.data) {
+				kind = "key"
+			}
+			base := kind
+			if kinds[kind]++; kinds[kind] > 1 {
+				base = fmt.Sprintf("%s%d", kind, kinds[kind])
+			}
+			files, bases = append(files, step), append(bases, base)
+			i = len(files) - 1
+		}
+		bySetting[d.Key] = i
+	}
+	for n := 1; ; n++ {
+		slot, err := s.slot(files, bases, name, n, byDest)
+		if err != nil {
+			return nil, err
+		}
+		if slot == nil {
+			continue
+		}
+		out := map[string]*copyStep{}
+		for key, i := range bySetting {
+			out[key] = slot[i]
+		}
+		return out, nil
+	}
+}
+
+// slot is the copies of files under the number n, all new or all the same as
+// what is planned or already there, or nil when the number is someone else's.
+func (s *session) slot(files []*copyStep, bases []string, name string, n int, byDest map[string]*copyStep) ([]*copyStep, error) {
+	out := make([]*copyStep, len(files))
+	var fresh, same bool
+	for i, f := range files {
+		base := bases[i] + ".pem"
+		if n > 1 {
+			base = fmt.Sprintf("%s-%d.pem", bases[i], n)
+		}
+		dest := path.Join(DestDir, name, base)
+		if planned := byDest[dest]; planned != nil {
+			if !bytes.Equal(planned.data, f.data) {
+				return nil, nil
+			}
+			out[i], same = planned, true
+			continue
+		}
+		c := *f
+		c.dest = dest
+		existing, err := os.ReadFile(s.opts.Host.File(dest))
+		switch {
+		case err == nil && bytes.Equal(existing, f.data) && s.isCopy(dest, f):
+			c.reuse, same = true, true
+		case errors.Is(err, fs.ErrNotExist):
+			fresh = true
+		default:
+			// Something else has the name, so the next number is tried. An
+			// error that is not about the name, such as a parent that is
+			// a file or a symlink loop, fails every name the same way.
+			if _, lerr := os.Lstat(s.opts.Host.File(dest)); lerr == nil {
+				return nil, nil
+			}
+			return nil, msg.Err.T("migrate.plan.dest_unusable", "{file} cannot hold a copy, so nothing was changed: {err}", "file", dest, "err", err)
+		}
+		out[i] = &c
+	}
+	if fresh && same {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// source reads the file a setting names, with what its copy keeps of it.
+func (s *session) source(value string) (*copyStep, error) {
 	real, err := s.opts.Host.Resolve(value)
 	if err != nil {
 		return nil, msg.Err.T("migrate.plan.unreadable", "{file} cannot be read, so nothing was changed: {err}", "file", value, "err", err)
-	}
-	if step := bySource[real]; step != nil {
-		return step, nil
 	}
 	file := s.opts.Host.File(real)
 	data, err := os.ReadFile(file)
@@ -292,41 +382,7 @@ func (s *session) copyFor(value, name string, bySource, byDest map[string]*copyS
 	if err := ownership(filepath.Dir(file), &step.dirMode, &dirUID, &step.dirGID); err != nil {
 		return nil, err
 	}
-	kind := "certificate"
-	if holdsPrivateKey(data) {
-		kind = "key"
-	}
-	for n := 1; ; n++ {
-		base := kind + ".pem"
-		if n > 1 {
-			base = fmt.Sprintf("%s-%d.pem", kind, n)
-		}
-		dest := path.Join(DestDir, name, base)
-		if planned := byDest[dest]; planned != nil {
-			if bytes.Equal(planned.data, data) {
-				bySource[real] = planned
-				return planned, nil
-			}
-			continue
-		}
-		existing, err := os.ReadFile(s.opts.Host.File(dest))
-		switch {
-		case err == nil && bytes.Equal(existing, data) && s.isCopy(dest, step):
-			step.dest, step.reuse = dest, true
-		case errors.Is(err, fs.ErrNotExist):
-			step.dest = dest
-		default:
-			// Something else has the name, so the next one is tried. An
-			// error that is not about the name, such as a parent that is
-			// a file or a symlink loop, fails every name the same way.
-			if _, lerr := os.Lstat(s.opts.Host.File(dest)); lerr == nil {
-				continue
-			}
-			return nil, msg.Err.T("migrate.plan.dest_unusable", "{file} cannot hold a copy, so nothing was changed: {err}", "file", dest, "err", err)
-		}
-		bySource[real] = step
-		return step, nil
-	}
+	return step, nil
 }
 
 func ownership(name string, mode *os.FileMode, uid, gid *int) error {
