@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -286,6 +287,49 @@ func TestAManagedPathIsRefusedBeforeThePluginRuns(t *testing.T) {
 	res = run(context.Background(), plugins{installed: installed}, work, logger)
 	if !res.OK {
 		t.Fatalf("result = %+v, want the Plugin to run", res)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the Plugin did not run")
+	}
+}
+
+// A path setting naming a FIFO with no writer does not hold the Deployment
+// before its Plugin, whose timeout has not started yet: the managed-path check
+// skips it and the Plugin runs.
+func TestAFIFOPathDoesNotBlockTheDeployment(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	path := filepath.Join(dir, "nginx")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(root, "run/tls-input"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	acmeHost = func() acmeclients.Host { return acmeclients.Host{Root: root} }
+	t.Cleanup(func() { acmeHost = acmeclients.System })
+	loadKey = func(string) (crypto.Signer, error) { return ecdsa.GenerateKey(elliptic.P256(), rand.Reader) }
+	t.Cleanup(func() { loadKey = keystore.Load })
+
+	installed := pluginmgr.Installed{ID: "nginx", Path: path, Version: "0.2.0", Declarations: []plugincontract.SettingDeclaration{
+		{Key: "ssl_certificate", Type: plugincontract.SettingTypePath},
+	}}
+	work := wire.DeploymentWork{PluginID: "nginx", KeySPKISHA256: "00", Settings: map[string]string{"ssl_certificate": "/run/tls-input"}}
+	done := make(chan wire.DeploymentResult, 1)
+	go func() {
+		done <- run(context.Background(), plugins{installed: installed}, work, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	select {
+	case res := <-done:
+		if !res.OK {
+			t.Fatalf("result = %+v, want the Plugin to run", res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Deployment is still blocked after 10s")
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("the Plugin did not run")
