@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -350,5 +351,32 @@ func TestADotDotAfterALinkIsResolvedAsTheKernelDoes(t *testing.T) {
 	f.link("/etc/ssl/easyssl/alias", "/etc/letsencrypt/archive/example.com")
 	if f.host().ownCopy([]string{"/etc/ssl/easyssl/alias/../example.com/fullchain1.pem"}) {
 		t.Fatal("a path through a link out of OwnDir counted as an own copy")
+	}
+}
+
+// The operator pastes this command as root, and both values come from the
+// host: a space must not split either one, and nothing in them may run.
+func TestDeleteCommandPassesEachValueAsOneWord(t *testing.T) {
+	for _, l := range []Lineage{
+		{Dir: "/srv/ACME Certificates", Name: "example.com"},
+		{Dir: "/srv/le", Name: "it's;touch pwned"},
+		{Dir: DefaultCertbotDir, Name: "$(id)"},
+	} {
+		cmd := l.DeleteCommand()
+		args := strings.TrimPrefix(cmd, "certbot delete ")
+		out, err := exec.Command("/bin/sh", "-c", "printf '%s|' "+args).Output()
+		if err != nil {
+			t.Fatalf("%q: sh failed: %v", cmd, err)
+		}
+		want := "--cert-name|" + l.Name + "|"
+		if l.Dir != DefaultCertbotDir {
+			want = "--config-dir|" + l.Dir + "|" + want
+		}
+		if string(out) != want {
+			t.Errorf("%q reached sh as %q, want %q", cmd, out, want)
+		}
+	}
+	if got := (Lineage{Dir: DefaultCertbotDir, Name: "example.com"}).DeleteCommand(); got != "certbot delete --cert-name example.com" {
+		t.Errorf("a plain lineage reads %q, want it unquoted", got)
 	}
 }

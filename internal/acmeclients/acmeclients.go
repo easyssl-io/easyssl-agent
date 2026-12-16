@@ -13,6 +13,7 @@ package acmeclients
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/pem"
@@ -101,12 +102,15 @@ type Lineage struct {
 }
 
 // DeleteCommand is the certbot command that stops renewing the lineage,
-// naming the directory when it is not certbot's default.
+// naming the directory when it is not certbot's default. Both values are read
+// from the host and the operator pastes the command as root, so each is
+// quoted as one shell word.
 func (l Lineage) DeleteCommand() string {
+	name := plugincontract.ShellQuote(l.Name)
 	if l.Dir == DefaultCertbotDir {
-		return "certbot delete --cert-name " + l.Name
+		return "certbot delete --cert-name " + name
 	}
-	return "certbot delete --config-dir " + l.Dir + " --cert-name " + l.Name
+	return "certbot delete --config-dir " + plugincontract.ShellQuote(l.Dir) + " --cert-name " + name
 }
 
 // contains reports whether p lies in one of the lineage's own directories.
@@ -489,13 +493,12 @@ func (h Host) lineages(dir string) []Lineage {
 // readConf reads the top-level `key = value` lines of a certbot renewal
 // configuration, before its first section.
 func (h Host) readConf(p string) (map[string]string, error) {
-	f, err := os.Open(h.File(p))
+	data, err := readHostFile(h.File(p))
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	out := map[string]string{}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if strings.HasPrefix(line, "[") {
@@ -511,13 +514,12 @@ func (h Host) readConf(p string) (map[string]string, error) {
 // cliIniConfigDir is the `config-dir` a certbot cli.ini sets, which certbot
 // reads as `key = value`, `key: value` or `key value`.
 func (h Host) cliIniConfigDir(p string) string {
-	f, err := os.Open(h.File(p))
+	data, err := readHostFile(h.File(p))
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
 	dir := ""
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || line[0] == '#' || line[0] == ';' {
@@ -546,9 +548,10 @@ func (h Host) CertSHA256(p string) string {
 
 // LeafSHA256 is the lowercase hex SHA-256 of the DER of the first certificate
 // in the PEM file at name, read as it is on this machine; empty when it holds
-// none or cannot be read.
+// none or cannot be read, which includes anything but a regular file of at
+// most maxHostFile bytes.
 func LeafSHA256(name string) string {
-	data, err := os.ReadFile(name)
+	data, err := readHostFile(name)
 	if err != nil {
 		return ""
 	}

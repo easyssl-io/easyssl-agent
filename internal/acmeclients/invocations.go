@@ -2,6 +2,7 @@ package acmeclients
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path"
 	"strings"
@@ -69,13 +70,12 @@ func systemdExec(line string) (string, bool) {
 }
 
 func (h Host) scanFile(p string, kind SourceKind, command func(string) (string, bool)) []invocation {
-	f, err := os.Open(h.File(p))
+	data, err := readHostFile(h.File(p))
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
 	var out []invocation
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())

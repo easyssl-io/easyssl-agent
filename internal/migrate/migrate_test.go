@@ -13,11 +13,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"io/fs"
+	"maps"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -465,15 +467,6 @@ func TestWhatTheCommandCannotMove(t *testing.T) {
 	a := target("/etc/letsencrypt/archive/example.com/fullchain1.pem", "/etc/letsencrypt/archive/example.com/privkey1.pem", sum, nil,
 		ref("ssl_certificate", "/etc/nginx/a", 1, "/etc/letsencrypt/live/example.com/fullchain.pem"))
 	lego := target("/var/lib/acme/x/cert.pem", "/var/lib/acme/x/key.pem", "", nil)
-	truncated := a
-	truncated.ReferencesTruncated = true
-	// A Plugin older than ReferencesTruncatedSince cut its list at
-	// LegacyMaxReferences without saying so.
-	var legacyRefs []plugincontract.Reference
-	for i := range plugincontract.LegacyMaxReferences {
-		legacyRefs = append(legacyRefs, ref("ssl_certificate", "/etc/nginx/a", i+1, "/etc/letsencrypt/live/example.com/fullchain.pem"))
-	}
-	legacy := target(a.Settings["ssl_certificate"], a.Settings["ssl_certificate_key"], sum, nil, legacyRefs...)
 	for name, tc := range map[string]struct {
 		obs  pluginmgr.Observation
 		acl  bool
@@ -483,8 +476,6 @@ func TestWhatTheCommandCannotMove(t *testing.T) {
 		"an ACL":          {nginx("0.2.0", a), true, "/etc/letsencrypt/archive/example.com/fullchain1.pem carries a POSIX ACL"},
 		"no references":   {nginx("0.2.0", target(a.Settings["ssl_certificate"], a.Settings["ssl_certificate_key"], sum, nil)), false, "reports no configuration line naming it"},
 		"another client":  {nginx("0.2.0", lego), false, "`/var/lib/acme` is managed by lego"},
-		"truncated":       {nginx("0.2.6", truncated), false, "reports only the first 1 configuration line naming it"},
-		"legacy cap":      {nginx("0.2.5", legacy), false, "reports only the first 100 configuration lines naming it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &run{}
@@ -528,7 +519,8 @@ func TestCopiesAreNamedAndNeverOverwritten(t *testing.T) {
 	h.write("/etc/certbot-like/fullchain.pem", certText, 0o644)
 	h.write("/etc/certbot-like/privkey.pem", keyPEM, 0o640)
 	// An earlier run left another certificate under the same name, and the
-	// same key, with the source's mode.
+	// same key, with the source's mode: that key is the other certificate's,
+	// so this one gets its own.
 	h.write("/etc/ssl/easyssl/_.example.org/certificate.pem", "earlier", 0o644)
 	h.write("/etc/ssl/easyssl/_.example.org/key.pem", keyPEM, 0o640)
 
@@ -544,9 +536,69 @@ func TestCopiesAreNamedAndNeverOverwritten(t *testing.T) {
 	for _, c := range m.copies {
 		got[c.dest] = c.reuse
 	}
-	want := map[string]bool{"/etc/ssl/easyssl/_.example.org/certificate-2.pem": false, "/etc/ssl/easyssl/_.example.org/key.pem": true}
+	want := map[string]bool{"/etc/ssl/easyssl/_.example.org/certificate-2.pem": false, "/etc/ssl/easyssl/_.example.org/key-2.pem": false}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("copies = %v", got)
+	}
+}
+
+// Two Targets share copies only when they read the same pair. Two lineages of
+// one name under two certbot directories, with one key copied into both, get a
+// key each: a Deployment to either writes a new key, which the other's
+// certificate would no longer match.
+func TestAKeyIsSharedOnlyWithItsCertificate(t *testing.T) {
+	type file struct{ cert, key string }
+	plan := func(t *testing.T, a, b file) (map[string]string, error) {
+		h := host{t: t, root: t.TempDir()}
+		certA, sum := cert(t, "a.example", []string{"a.example"}, nil)
+		certB, _ := cert(t, "a.example", []string{"a.example"}, nil)
+		h.write("/etc/letsencrypt/live/a.example/fullchain.pem", certA, 0o644)
+		h.write("/etc/letsencrypt/live/a.example/cert.pem", certB, 0o644)
+		h.write("/etc/letsencrypt/live/a.example/privkey.pem", keyPEM, 0o600)
+		h.write("/opt/certbot/live/a.example/fullchain.pem", certB, 0o644)
+		h.write("/opt/certbot/live/a.example/privkey.pem", keyPEM, 0o600)
+		obs := &pluginmgr.Observation{Describe: declared("0.2.0")}
+		targetOf := func(f file, line int) *item {
+			return &item{obs: obs, target: target(f.cert, f.key, sum, []string{"a.example"},
+				ref("ssl_certificate", "/etc/nginx/a", line, f.cert), ref("ssl_certificate_key", "/etc/nginx/a", line+1, f.key))}
+		}
+		items := []*item{targetOf(a, 1), targetOf(b, 3)}
+		s := &session{opts: Options{Host: acmeclients.Host{Root: h.root}}}
+		m, err := s.plan(items, items)
+		if err != nil {
+			return nil, err
+		}
+		got := map[string]string{}
+		for _, mv := range m.plugins[0].req.Moves {
+			got[mv.From] = mv.To
+		}
+		if len(m.copies) != len(slices.Compact(slices.Sorted(maps.Values(got)))) {
+			t.Fatalf("copies %d for moves %v", len(m.copies), got)
+		}
+		return got, nil
+	}
+	const dir = "/etc/ssl/easyssl/a.example/"
+	letsencrypt := file{"/etc/letsencrypt/live/a.example/fullchain.pem", "/etc/letsencrypt/live/a.example/privkey.pem"}
+
+	got, err := plan(t, letsencrypt, file{"/opt/certbot/live/a.example/fullchain.pem", "/opt/certbot/live/a.example/privkey.pem"})
+	want := map[string]string{
+		letsencrypt.cert: dir + "certificate.pem", letsencrypt.key: dir + "key.pem",
+		"/opt/certbot/live/a.example/fullchain.pem": dir + "certificate-2.pem", "/opt/certbot/live/a.example/privkey.pem": dir + "key-2.pem",
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("two lineages, one key: %v, %v", got, err)
+	}
+
+	got, err = plan(t, letsencrypt, letsencrypt)
+	if want := map[string]string{letsencrypt.cert: dir + "certificate.pem", letsencrypt.key: dir + "key.pem"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("one pair read twice: %v, %v", got, err)
+	}
+
+	// One key file read with two certificates: the key path is one line value
+	// the Plugin moves everywhere, and it cannot go to both copies.
+	_, err = plan(t, letsencrypt, file{"/etc/letsencrypt/live/a.example/cert.pem", letsencrypt.key})
+	if err == nil || !strings.Contains(err.Error(), "would have to point at both") {
+		t.Fatalf("one key file with two certificates: err = %v", err)
 	}
 }
 

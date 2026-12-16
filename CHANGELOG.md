@@ -3,6 +3,19 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.14
+
+Built against `easyssl-contract` 0.2.8. A `discover` answer larger than
+256 KiB is trimmed to whole installation points, with a warning naming those
+left out, instead of being refused whole. A `deploy` or `relocate` is stopped
+with `SIGTERM` and 30 seconds for the Plugin to put back what it changed before
+its process group is killed, and after a `relocate` stopped that way `migrate`
+lists the lines that may now name the copies. Host files (certificates,
+certbot, cron and systemd files) are read only when regular and at most 1 MiB,
+so a FIFO or a device can no longer block a Deployment or exhaust memory.
+`migrate` copies a key once per certificate it is paired with, and quotes the
+directory and lineage in the suggested `certbot delete`.
+
 ## 0.2.13
 
 Built against `easyssl-contract` 0.2.6. Every request to the Server, the API

@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/acmeclients"
@@ -26,6 +25,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/keystore"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
+	"github.com/easyssl-io/easyssl-agent/internal/pluginstop"
 	"github.com/easyssl-io/easyssl-agent/internal/plugintrace"
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-contract/l10n"
@@ -302,17 +302,14 @@ func runPlugin(ctx context.Context, path string, req plugincontract.DeployReques
 		return nil, msg.Err.T("deploy.request_not_encoded", "encoding the deploy request: {err}", "err", err)
 	}
 
-	rctx, cancel := context.WithTimeout(ctx, runTimeout)
-	defer cancel()
-
 	// #nosec G204 -- path comes from this Agent's own record of what it
 	// installed, not from the Server or the request.
 	cmd := exec.Command(path, plugincontract.OpDeploy)
 	cmd.Stdin = bytesReader(body)
-	// Its own process group, so the kill below reaches whatever the reload
-	// command started. A script that backgrounds a process would otherwise
-	// outlive the timeout and hold nothing accountable.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Its own process group, so a kill reaches whatever the reload command
+	// started. A script that backgrounds a process would otherwise outlive the
+	// timeout and hold nothing accountable.
+	pluginstop.Prepare(cmd)
 	// A process the install command left running in the background keeps the
 	// Plugin's output pipes open, and Wait would wait for it, holding the host's
 	// Deployment lock. Past this delay after the Plugin exits, the pipes are
@@ -320,7 +317,7 @@ func runPlugin(ctx context.Context, path string, req plugincontract.DeployReques
 	cmd.WaitDelay = pipeWaitDelay
 
 	started := time.Now()
-	captured, code, runErr := runBounded(rctx, cmd)
+	captured, code, runErr := runBounded(ctx, cmd)
 	elapsed := time.Since(started)
 	plugintrace.Record(logger, plugintrace.Exchange{
 		Op: plugincontract.OpDeploy, Path: path, Args: []string{plugincontract.OpDeploy},
@@ -362,10 +359,11 @@ func chunks(c *plugintrace.Capture) []wire.OutputChunk {
 	return out
 }
 
-// runBounded runs cmd, killing its whole process group if the context expires.
-// It returns everything the run produced (stdout, stderr and the exit code)
-// whether or not it succeeded, because the caller records the exchange either
-// way and a failed run is the one worth reading.
+// runBounded runs cmd for at most runTimeout, stopping it as pluginstop says
+// when that passes or ctx ends (the Agent stopping), so the Plugin can put
+// back what it changed. It returns everything the run produced (stdout,
+// stderr and the exit code) whether or not it succeeded, because the caller
+// records the exchange either way and a failed run is the one worth reading.
 func runBounded(ctx context.Context, cmd *exec.Cmd) (captured *plugintrace.Capture, exitCode int, err error) {
 	captured = &plugintrace.Capture{Max: maxOutput}
 	stdout, stderr := captured.Writer(plugintrace.StreamStdout), captured.Writer(plugintrace.StreamStderr)
@@ -379,39 +377,48 @@ func runBounded(ctx context.Context, cmd *exec.Cmd) (captured *plugintrace.Captu
 	if startErr := cmd.Start(); startErr != nil {
 		return captured, -1, msg.Err.T("deploy.plugin_not_started", "could not start the Plugin: {err}", "err", startErr)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	select {
-	case <-ctx.Done():
-		// Negative pid signals the group, which is what reaches anything the
-		// reload command started.
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		<-done
-		return captured, -1, msg.Err.T("deploy.plugin_killed",
-			"the Plugin did not finish within {timeout} and was killed", "timeout", runTimeout)
-	case waitErr := <-done:
-		code := cmd.ProcessState.ExitCode()
-		if errors.Is(waitErr, exec.ErrWaitDelay) {
-			// The Plugin exited and something it started still held its output;
-			// what that process prints later is not part of this Deployment.
-			waitErr = nil
-		}
-		if waitErr != nil {
-			// A Plugin that exits with a status has said why in its output, which
-			// the reader sees beside this sentence; Go's "exit status 1" alone
-			// read as though nothing had explained it. A process ended by a
-			// signal has no status and may have said nothing.
-			if code >= 0 {
-				return captured, code, msg.Err.T("deploy.plugin_exited",
-					"the Plugin exited with status {status}; its output says why", "status", code)
-			}
-			return captured, code, msg.Err.T("deploy.plugin_ended", "the Plugin ended without an exit status: {err}", "err", waitErr)
-		}
+	rctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	outcome, waitErr := pluginstop.Wait(rctx, cmd)
+	code := cmd.ProcessState.ExitCode()
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		// The Plugin exited and something it started still held its output;
+		// what that process prints later is not part of this Deployment.
+		waitErr = nil
+	}
+	if waitErr == nil {
 		return captured, code, nil
 	}
+	late := ctx.Err() == nil // rctx ended on its own timeout, not the Agent stopping
+	switch {
+	case outcome == pluginstop.Killed && late:
+		return captured, code, msg.Err.T("deploy.plugin_killed",
+			"the Plugin did not finish within {timeout}, nor stop within {grace} of being asked to, so it was killed",
+			"timeout", runTimeout, "grace", pluginstop.Grace)
+	case outcome == pluginstop.Killed:
+		return captured, code, msg.Err.T("deploy.plugin_killed_stopping",
+			"the Agent was stopping, and the Plugin did not stop within {grace} of being asked to, so it was killed",
+			"grace", pluginstop.Grace)
+	case outcome == pluginstop.Stopped && code < 0:
+		// A signal ended it, as SIGTERM ends a Plugin that does not catch it.
+		return captured, code, msg.Err.T("deploy.plugin_ended_stopping",
+			"the Plugin ended when asked to stop, without saying what it put back")
+	case outcome == pluginstop.Stopped && late:
+		return captured, code, msg.Err.T("deploy.plugin_stopped_late",
+			"the Plugin did not finish within {timeout}, so it was asked to stop; its output says what it put back",
+			"timeout", runTimeout)
+	case outcome == pluginstop.Stopped:
+		return captured, code, msg.Err.T("deploy.plugin_stopped",
+			"the Agent was stopping, so the Plugin was asked to stop; its output says what it put back")
+	case code >= 0:
+		// A Plugin that exits with a status has said why in its output, which
+		// the reader sees beside this sentence; Go's "exit status 1" alone
+		// read as though nothing had explained it. A process ended by a
+		// signal has no status and may have said nothing.
+		return captured, code, msg.Err.T("deploy.plugin_exited",
+			"the Plugin exited with status {status}; its output says why", "status", code)
+	}
+	return captured, code, msg.Err.T("deploy.plugin_ended", "the Plugin ended without an exit status: {err}", "err", waitErr)
 }
 
 // runnable reports whether the recorded artifact is still a file this Agent
