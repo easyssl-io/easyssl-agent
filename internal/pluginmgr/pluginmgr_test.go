@@ -352,7 +352,7 @@ func TestRunByExecRefusesAnOversizedAnswer(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nhead -c 600000 /dev/zero | tr '\\\\0' x\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runByExec(context.Background(), script, plugincontract.OpDiscover, slog.New(slog.DiscardHandler)); err == nil ||
+	if _, err := runByExec(context.Background(), script, plugincontract.OpDiscover, 256<<10, slog.New(slog.DiscardHandler)); err == nil ||
 		!strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("err = %v, want the answer refused as too large", err)
 	}

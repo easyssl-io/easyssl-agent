@@ -99,10 +99,6 @@
   "migrate.advise.withheld": "Ningún Plugin que respondió lee ya el certificado {lineage} de certbot, pero los Plugins de arriba podrían leerlo. Corrige lo que informan y comprueba que nada use {live} antes de que certbot deje de renovarlo.",
   "migrate.cannot.acl": "{file} tiene una ACL POSIX, que una copia no conservaría. Cópialo tú, conservando la ACL, y apunta la configuración a la copia.",
   "migrate.cannot.no_references": "El Plugin {plugin} no informa ninguna línea de configuración que lo nombre, así que no hay nada que cambiar.",
-  "migrate.cannot.truncated": {
-    "one": "El Plugin {plugin} informa solo la primera {n} línea de configuración que lo nombra, así que cambiarla dejaría las demás sin cambiar. Apunta algunas de esas líneas a otro archivo a mano, o actualiza el Plugin, y vuelve a ejecutar este comando.",
-    "other": "El Plugin {plugin} informa solo las primeras {n} líneas de configuración que lo nombran, así que cambiarlas dejaría las demás sin cambiar. Apunta algunas de esas líneas a otro archivo a mano, o actualiza el Plugin, y vuelve a ejecutar este comando."
-  },
   "migrate.cannot.old_plugin": "Su Plugin {plugin} {version} no puede cambiar su configuración. Instala el actual con `sudo easyssl-agent plugin install {plugin}` y vuelve a ejecutar este comando.",
   "migrate.cannot.unreadable": "{file} no se puede leer: {err}",
   "migrate.choose": "Certificados que mover (números como 1,3, o all; Enter cancela): ",
@@ -171,6 +167,9 @@
   "plugin.catalog.install_hint": "Instala uno con: easyssl-agent plugin install <name>",
   "plugin.catalog.publisher": "por {publisher}",
   "plugin.describe.contract": "el Plugin se compiló para la versión de contrato \"{got}\", que este Agente no ejecuta: habla el contrato {own} y ejecuta Plugins compilados para {accepted}",
+  "plugin.discover.dropped.count": "No se informan, porque una respuesta lleva como máximo {max} puntos de instalación: {names} ({count} en total).",
+  "plugin.discover.dropped.references": "No se informan, porque a cada uno lo nombran más de {max} líneas de configuración, lo máximo que puede llevar un punto de instalación: {names} ({count} en total).",
+  "plugin.discover.dropped.size": "No se informan, porque la respuesta pasaría de {bytes} bytes, lo máximo que este Agente reenvía por Plugin: {names} ({count} en total).",
   "plugin.install.catalog_failed": "al leer el catálogo del Marketplace: {err}",
   "plugin.install.confirm": "¿Instalarlo y ejecutarlo con esos privilegios? [s/N] ",
   "plugin.install.declined": "No se instaló nada.",

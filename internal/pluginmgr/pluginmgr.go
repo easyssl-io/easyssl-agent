@@ -103,10 +103,10 @@ func New(catalog Catalog, logger *slog.Logger) *Manager {
 	return &Manager{
 		catalog: catalog, installDir: InstallDir, logger: logger, acme: acmeclients.System(),
 		runDescribe: func(ctx context.Context, path string) ([]byte, error) {
-			return runByExec(ctx, path, plugincontract.OpDescribe, logger)
+			return runByExec(ctx, path, plugincontract.OpDescribe, plugintrace.MaxPluginOutput, logger)
 		},
 		runDiscover: func(ctx context.Context, path string) ([]byte, error) {
-			return runByExec(ctx, path, plugincontract.OpDiscover, logger)
+			return runByExec(ctx, path, plugincontract.OpDiscover, MaxDiscoverRead, logger)
 		},
 	}
 }
@@ -521,6 +521,11 @@ func (m *Manager) observe(ctx context.Context, p Installed) Observation {
 	dctx, cancel := context.WithTimeout(ctx, plugincontract.AnswerTimeout)
 	discover, err := m.runDiscover(dctx, p.Path)
 	cancel()
+	if err == nil {
+		if discover, err = trimDiscover(desc.Declarations, discover, MaxForwardedDiscover); err != nil {
+			err = msg.Err.T("plugin.op.not_json", "the Plugin's `{op}` output is not JSON: {err}", "op", plugincontract.OpDiscover, "err", err)
+		}
+	}
 	var disc plugincontract.DiscoverResponse
 	if err == nil {
 		if jerr := json.Unmarshal(discover, &disc); jerr != nil {
@@ -584,7 +589,7 @@ func (m *Manager) download(ctx context.Context, url string) (path, digest string
 // Recorded through plugintrace: what a build declares about itself is where a
 // Plugin under development most often disagrees with what it meant to declare,
 // and nothing else on the host shows the answer it gave.
-func runByExec(ctx context.Context, path, op string, logger *slog.Logger) ([]byte, error) {
+func runByExec(ctx context.Context, path, op string, limit int, logger *slog.Logger) ([]byte, error) {
 	// #nosec G204 -- path is InstallDir joined with a name matched against
 	// validPluginID, so it names a file this Agent just wrote, and op is one of
 	// the contract's constants.
@@ -605,7 +610,7 @@ func runByExec(ctx context.Context, path, op string, logger *slog.Logger) ([]byt
 	// grow this Agent's memory on every inventory pass. Past the bound it is
 	// drained and dropped, so the Plugin is not blocked, and the answer is refused
 	// below.
-	answer := &boundedBuffer{max: plugintrace.MaxPluginOutput}
+	answer := &boundedBuffer{max: limit}
 	cmd.Stdout = answer
 	started := time.Now()
 	err := cmd.Run()
@@ -627,7 +632,7 @@ func runByExec(ctx context.Context, path, op string, logger *slog.Logger) ([]byt
 		return nil, err
 	}
 	if answer.over {
-		return nil, msg.Err.T("plugin.op.too_large", "the `{op}` answer exceeds {bytes} bytes", "op", op, "bytes", plugintrace.MaxPluginOutput)
+		return nil, msg.Err.T("plugin.op.too_large", "the `{op}` answer exceeds {bytes} bytes", "op", op, "bytes", limit)
 	}
 	// Checked here so every caller holds JSON, which the inventory forwards
 	// as it is.
