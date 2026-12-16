@@ -169,3 +169,14 @@ func TestDiscoverForwardsALargeAnswerTrimmed(t *testing.T) {
 		t.Fatalf("forwarded %d bytes without the warning", len(inv[0].Discover))
 	}
 }
+
+// Long paths share their start, so a shortened name keeps the end.
+func TestShortNameKeepsTheEndOfALongValue(t *testing.T) {
+	long := "/etc/nginx/ssl/" + strings.Repeat("d", 200) + "/certificate-07.crt"
+	if got := shortName(long, 0); !strings.HasSuffix(got, "/certificate-07.crt`") || len([]rune(got)) != maxNameRunes+2 {
+		t.Fatalf("shortName = %q", got)
+	}
+	if got := shortName("", 4); got != "#5" {
+		t.Fatalf("an unnamed point is %q, want its position", got)
+	}
+}

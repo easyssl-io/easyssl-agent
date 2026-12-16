@@ -180,15 +180,16 @@ func nameSetting(decls []plugincontract.SettingDeclaration) string {
 	return identity[0]
 }
 
-// shortName is an installation point's name as a warning shows it: its value,
-// shortened and set as code, or its position in the answer when it has none.
+// shortName is an installation point's name as a warning shows it: its value
+// set as code, or its position in the answer when it has none. A long value
+// keeps its end, where a path's file name tells one point from another.
 func shortName(value string, i int) string {
 	if value == "" {
 		return fmt.Sprintf("#%d", i+1)
 	}
 	value = strings.ReplaceAll(value, "`", "'")
 	if r := []rune(value); len(r) > maxNameRunes {
-		value = string(r[:maxNameRunes-1]) + "…"
+		value = "…" + string(r[len(r)-maxNameRunes+1:])
 	}
 	return "`" + value + "`"
 }
