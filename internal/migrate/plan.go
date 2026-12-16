@@ -20,6 +20,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/acmeclients"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
+	"github.com/easyssl-io/easyssl-agent/internal/pluginstop"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 )
 
@@ -664,8 +665,25 @@ func (s *session) writeCopy(c *copyStep) error {
 func (s *session) relocateAll(ctx context.Context, m *migration) int {
 	failed := 0
 	for _, ps := range m.plugins {
+		if ctx.Err() != nil {
+			failed++
+			s.say(msg.T("migrate.relocate.not_started", "✗ The {plugin} Plugin was not asked to change its configuration, because the command was stopped.",
+				"plugin", ps.obs.ID))
+			continue
+		}
 		s.say(msg.T("migrate.relocate.start", "Changing the configuration the {plugin} Plugin reads...", "plugin", ps.obs.ID))
+		// Ctrl+C reaches only the Agent, which then waits for the Plugin to
+		// put back what it changed; without a word, that wait looks like a hang.
+		said := make(chan struct{})
+		quiet := context.AfterFunc(ctx, func() {
+			defer close(said)
+			s.say(msg.T("migrate.relocate.stopping", "Stopping: the {plugin} Plugin has {grace} to put back what it changed.",
+				"plugin", ps.obs.ID, "grace", pluginstop.Grace))
+		})
 		out, status, err := s.opts.Relocate(ctx, ps.obs.Installed, ps.req)
+		if !quiet() {
+			<-said
+		}
 		if out = strings.TrimRight(out, "\n"); out != "" {
 			s.say(out)
 		}
@@ -673,12 +691,31 @@ func (s *session) relocateAll(ctx context.Context, m *migration) int {
 			failed++
 			s.say(msg.T("migrate.relocate.failed", "✗ The {plugin} Plugin did not change its configuration (exit status {status}): {err}",
 				"plugin", ps.obs.ID, "status", status, "err", err))
+			if errors.As(err, new(killed)) {
+				s.halfDone(ps)
+			}
 			continue
 		}
 		s.say(msg.T("migrate.relocate.done", "✓ The {plugin} Plugin changed its configuration.", "plugin", ps.obs.ID))
 	}
 	s.say("")
 	return failed
+}
+
+// halfDone lists the lines a killed `relocate` may have left changed: the
+// Plugin could not say, and these are what the person confirmed, so this is
+// what to check by hand.
+func (s *session) halfDone(ps *pluginStep) {
+	to := map[string]string{}
+	for _, mv := range ps.req.Moves {
+		to[mv.From] = mv.To
+	}
+	s.say(msg.T("migrate.relocate.half_done",
+		"These lines may now name the copies while the web server still serves what it loaded before. Check each one, put it back or keep it, then test the configuration and reload:"))
+	for _, r := range ps.req.References {
+		s.say(msg.T("migrate.relocate.half_done.line", "    - `{at}` `{setting} {from}` → `{to}`",
+			"at", fmt.Sprintf("%s:%d", r.File, r.Line), "setting", r.Setting, "from", r.Value, "to", to[r.Value]))
+	}
 }
 
 // advise reads the host again and, for each certbot lineage a chosen
