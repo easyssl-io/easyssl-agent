@@ -3,6 +3,14 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.15
+
+Built against `easyssl-contract` 0.2.8. When a `deploy` or `relocate` is
+stopped, whatever the Plugin left running, such as an install script of
+`generic-cli`, is killed as soon as the Plugin has ended, so it can no longer
+change the host after the Deployment is reported failed, nor overlap the next
+one.
+
 ## 0.2.14
 
 Built against `easyssl-contract` 0.2.8. A `discover` answer larger than

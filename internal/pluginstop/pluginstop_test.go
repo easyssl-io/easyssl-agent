@@ -59,6 +59,38 @@ func TestStopLetsThePluginPutThingsBack(t *testing.T) {
 	}
 }
 
+// A Plugin that stops as asked may leave behind a script it was running, which
+// must not go on changing the host once the run is over.
+func TestStopEndsWhatThePluginLeftRunning(t *testing.T) {
+	dir := t.TempDir()
+	ready, marker := filepath.Join(dir, "ready"), filepath.Join(dir, "marker")
+	cmd, _ := start(t, "trap 'exit 1' TERM; (trap '' TERM; sleep 1; touch "+marker+") >/dev/null 2>&1 & touch "+ready+"; wait")
+	waitFor(t, ready)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	if got, err := Wait(ctx, cmd); got != Stopped || err == nil {
+		t.Fatalf("Wait = %v, %v, want Stopped", got, err)
+	}
+	if took := time.Since(started); took > 900*time.Millisecond {
+		t.Fatalf("Wait took %s: it waited for the script instead of ending it", took)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the script the Plugin left running changed the host after the run was over")
+	}
+}
+
+// What a Plugin leaves running when it finishes by itself is its own affair.
+func TestFinishedRunKeepsWhatItStarted(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker")
+	cmd, _ := start(t, "(sleep 0.3; touch "+marker+") >/dev/null 2>&1 &")
+	if got, err := Wait(context.Background(), cmd); got != Finished || err != nil {
+		t.Fatalf("Wait = %v, %v, want Finished", got, err)
+	}
+	waitFor(t, marker)
+}
+
 // A Plugin that does not stop within Grace is killed, with what it started.
 func TestStopKillsTheGroupAfterGrace(t *testing.T) {
 	orig := Grace
