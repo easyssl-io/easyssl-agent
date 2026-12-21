@@ -57,3 +57,27 @@ func TestAccepts(t *testing.T) {
 		t.Errorf("Accepts of an older build = %v, want nil", got)
 	}
 }
+
+// Contract reads `version --contract` from the staged build, and gives nothing
+// for a build that does not know the flag.
+func TestContract(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for the build")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	knows := write("knows", `[ "$1 $2" = "version --contract" ] && echo "0.3.0" && exit 0; exit 2`)
+	older := write("older", `echo "flag provided but not defined: -contract" >&2; exit 2`)
+	if got := Contract(context.Background(), knows); got != "0.3.0" {
+		t.Errorf("Contract = %q, want 0.3.0", got)
+	}
+	if got := Contract(context.Background(), older); got != "" {
+		t.Errorf("Contract of an older build = %q, want empty", got)
+	}
+}

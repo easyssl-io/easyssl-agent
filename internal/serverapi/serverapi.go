@@ -117,6 +117,31 @@ func (c *Client) Unregister(ctx context.Context, token string) error {
 	return c.do(ctx, http.MethodDelete, wire.RouteAgentMe, token, nil, nil)
 }
 
+// SpeaksContract asks whether the Server accepts contract version contract,
+// which `update` asks of a staged build's before installing it. It sends no
+// token: the Server judges the version on every Agent route before it looks
+// at a token, and a request naming no Agent records no refusal against this
+// one. Only a contract refusal says no; any other answer, an unauthorized one
+// included, says the version got past that check.
+func (c *Client) SpeaksContract(ctx context.Context, contract string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+wire.APIPrefix+wire.RouteAgentMe, nil)
+	if err != nil {
+		return false, err
+	}
+	setVersions(req)
+	req.Header.Set(wire.HeaderContractVersion, contract)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 200 && res.StatusCode < 300 {
+		return true, nil
+	}
+	apiErr, _ := decodeAPIError(res).(*APIError)
+	return apiErr == nil || apiErr.Code != wire.CodeContractUnsupported, nil
+}
+
 // do is the single request path: marshal body, set the bearer token if given
 // and the versions, and decode either the success body or a
 // wire.ErrorResponse. path is a wire route after wire.APIPrefix.

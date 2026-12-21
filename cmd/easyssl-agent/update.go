@@ -158,6 +158,10 @@ func updateAgent(ctx context.Context, api *serverapi.Client, plan selfupdate.Pla
 	if err != nil {
 		return err
 	}
+	if contract, refused := serverRefuses(ctx, api, staged); refused {
+		_ = os.Remove(staged)
+		return msg.Err.T("update.contract_refused", "the Server offers Agent {version}, but does not accept the contract {contract} it speaks, so nothing was changed", "version", plan.Offered, "contract", contract)
+	}
 	contracts, err := pluginmgr.New(api, agentLogger()).Contracts(ctx)
 	if err != nil {
 		_ = os.Remove(staged)
@@ -195,6 +199,20 @@ func updateAgent(ctx context.Context, api *serverapi.Client, plan selfupdate.Pla
 	}
 	fmt.Println(msg.T("update.agent.done", "✓ Agent updated to {version}; the service restarted on it", "version", plan.Offered))
 	return nil
+}
+
+// serverRefuses reports whether the Server refuses the contract version the
+// staged build speaks, and that version. Asked before the swap because a
+// refused build still starts and stays up, doing no work, so watching the
+// restarted service cannot tell it from a Server it cannot reach. A build that
+// cannot say its version, or a Server that cannot be asked, refuses nothing.
+func serverRefuses(ctx context.Context, api *serverapi.Client, staged string) (string, bool) {
+	contract := selfupdate.Contract(ctx, staged)
+	if contract == "" {
+		return "", false
+	}
+	speaks, err := api.SpeaksContract(ctx, contract)
+	return contract, err == nil && !speaks
 }
 
 // cmdPluginUpdate installs the catalog's build of each installed Plugin, or of

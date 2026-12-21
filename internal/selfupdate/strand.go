@@ -26,6 +26,21 @@ func Accepts(ctx context.Context, path string) []string {
 	return strings.Fields(string(bytes.TrimSpace(out)))
 }
 
+// Contract asks the build at path which contract version it speaks
+// (`easyssl-agent version --contract`). Empty when it cannot say, as a build
+// from before the flag cannot.
+func Contract(ctx context.Context, path string) string {
+	vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// #nosec G204 -- path is the staged build, checked against the catalog's
+	// digest before this runs.
+	out, err := exec.CommandContext(vctx, path, "version", "--contract").Output()
+	if err != nil {
+		return ""
+	}
+	return string(bytes.TrimSpace(out))
+}
+
 // Strands names the installed Plugins a build accepting the breaking versions
 // accepts would refuse. installed maps each Plugin to the contract version it
 // answered describe with; updates maps those about to be updated to the
