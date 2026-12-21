@@ -93,6 +93,18 @@ var hostChanged bool
 
 func changingHost() { hostChanged = true }
 
+// InterruptStatus is the status Ctrl+C at a prompt ends a registration with:
+// unchanged until it first writes to this host, then 0, which ends it by
+// SIGINT. For termio.SetInterruptStatus.
+func InterruptStatus(unchanged int) func() int {
+	return func() int {
+		if hostChanged {
+			return 0
+		}
+		return unchanged
+	}
+}
+
 // markUnchanged wraps a registration's error as unchangedError when nothing
 // was written to the host before it.
 func markUnchanged(err error, changed bool) error {

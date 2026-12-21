@@ -276,6 +276,9 @@ func cmdRegister(ctx context.Context, args []string) error {
 	if *server == "" {
 		return flow.RefusedUnchanged(msg.Err.T("register.server_required", "register: --server is required"))
 	}
+	// Ctrl+C at a prompt is a refusal too, while nothing has been written.
+	termio.SetInterruptStatus(flow.InterruptStatus(exitUnchanged))
+	defer termio.SetInterruptStatus(nil)
 	if err := flow.Register(ctx, flow.Options{ServerURL: *server, RegistrationKey: *key, ReactivationToken: *reactivation, Name: *name, Language: *lang}); err != nil {
 		return err
 	}

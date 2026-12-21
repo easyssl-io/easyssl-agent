@@ -252,6 +252,21 @@ func TestMarkUnchanged(t *testing.T) {
 	}
 }
 
+// Ctrl+C at a prompt reads as unchanged until the registration first writes
+// to the host, so the install script puts the replaced build back only then.
+func TestInterruptStatus(t *testing.T) {
+	t.Cleanup(func() { hostChanged = false })
+	status := InterruptStatus(3)
+	hostChanged = false
+	if got := status(); got != 3 {
+		t.Errorf("before any write: %d, want 3", got)
+	}
+	changingHost()
+	if got := status(); got != 0 {
+		t.Errorf("after a write: %d, want 0 (end by SIGINT)", got)
+	}
+}
+
 func TestRegisterRefusedBeforeWritingIsUnchanged(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the refusal tested is the one for a user other than root")
