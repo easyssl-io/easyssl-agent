@@ -2,6 +2,11 @@ package pluginmgr
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +14,7 @@ import (
 
 	"github.com/easyssl-io/easyssl-contract/catalog"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
+	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 // Each installed Plugin is compared with the catalog by digest: the catalog's
@@ -111,5 +117,68 @@ func TestABuildOnAContractThisAgentDoesNotRunIsNeverDownloaded(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `"99.0.0"`) || !strings.Contains(err.Error(), "speaks contract "+plugincontract.ContractVersion) ||
 		!strings.Contains(err.Error(), strings.Join(AcceptedContracts(), ", ")) {
 		t.Fatalf("install = %v, want a refusal naming both contracts", err)
+	}
+}
+
+// The update installs the build the person confirmed. A catalog that offers
+// another by then, here an older one after a Server change, installs nothing
+// rather than downgrading without `--allow-downgrade`, and planning again
+// shows it as older.
+func TestAnUpdateInstallsOnlyThePlannedBuild(t *testing.T) {
+	offer := struct{ version, body string }{"0.2.4", "the planned 0.2.4 build\n"}
+	digest := func(body string) string {
+		sum := sha256.Sum256([]byte(body))
+		return hex.EncodeToString(sum[:])
+	}
+	artifactPath := wire.APIPrefix + catalog.PluginArtifactPath("generic-cli", "linux", "amd64")
+	mux := http.NewServeMux()
+	mux.HandleFunc(wire.APIPrefix+catalog.RouteCatalog, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(catalog.Response{Plugins: []catalog.Plugin{{
+			ID: "generic-cli", Version: offer.version, Party: catalog.PartyFirst,
+			Artifacts: []catalog.Artifact{{OS: "linux", Arch: "amd64", SHA256: digest(offer.body), URL: artifactPath}},
+		}}})
+	})
+	mux.HandleFunc(artifactPath, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(offer.body))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	installed := answer()
+	installed.Version = "0.2.3"
+	m := newManager(t, srv, installed, nil)
+	if err := os.MkdirAll(m.installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(m.installDir, "generic-cli")
+	if err := os.WriteFile(path, []byte("the installed 0.2.3 build\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	plan, err := m.PlanUpdates(ctx, nil, "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 1 || plan[0].State != UpdateNeeded || plan[0].OfferedDigest != digest(offer.body) {
+		t.Fatalf("plan = %+v, want generic-cli to 0.2.4", plan)
+	}
+
+	offer.version, offer.body = "0.2.2", "an older 0.2.2 build\n"
+	if _, err := m.InstallPlanned(ctx, plan[0], "linux", "amd64"); err == nil || !strings.Contains(err.Error(), "changed after the plan") {
+		t.Fatalf("InstallPlanned after the offer changed = %v, want it refused", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "the installed 0.2.3 build\n" {
+		t.Fatalf("the installed build was replaced by %q", got)
+	}
+	if again, _ := m.PlanUpdates(ctx, nil, "linux", "amd64"); len(again) != 1 || again[0].State != UpdateOlder {
+		t.Fatalf("planning again = %+v, want the 0.2.2 offer left as older", again)
+	}
+
+	offer.version, offer.body = "0.2.4", "the planned 0.2.4 build\n"
+	if _, err := m.InstallPlanned(ctx, plan[0], "linux", "amd64"); err != nil {
+		t.Fatalf("InstallPlanned of the planned build = %v", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != offer.body {
+		t.Fatalf("installed %q, want the planned build", got)
 	}
 }

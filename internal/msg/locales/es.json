@@ -404,6 +404,7 @@
   "update.plugin.older": "Plugin {plugin}: {current}, más nueva que la {offered} del Marketplace, se deja como está; `sudo easyssl-agent plugin update --allow-downgrade {plugin}` la instala",
   "plugin.update.not_installed": "{plugin} no está instalado en este host; instálalo con `easyssl-agent plugin install {plugin}`",
   "plugin.update.failed": "actualizando {plugin}: {err}",
+  "plugin.update.offer_changed": "la compilación de {plugin} en el Marketplace cambió después del plan, así que no se instaló nada; ejecuta la actualización de nuevo para ver el nuevo plan",
   "plugin.update.done": "✓ {plugin} actualizado a {version}",
   "status.label.version": "versión",
   "status.label.contract": "contrato",

@@ -120,7 +120,7 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	}
 
 	if !plan.Needed {
-		return updatePlugins(ctx, cfg, api, nil)
+		return updatePlugins(ctx, cfg, api, plugins)
 	}
 	// Each Plugin about to be updated, to the contract its new build was made
 	// against: under the new Agent, that build is the one that runs.
@@ -257,22 +257,17 @@ func cmdPluginUpdate(ctx context.Context, args []string) error {
 	return updatePlugins(ctx, cfg, api, plugins)
 }
 
-// updatePlugins installs every Plugin plugins marks as needing it, planning
-// again when plugins is nil, and reports the inventory once, as install does.
+// updatePlugins installs the planned build of every Plugin plugins marks as
+// needing it, the plan the person confirmed, and reports the inventory once,
+// as install does.
 func updatePlugins(ctx context.Context, cfg identity.Config, api *serverapi.Client, plugins []pluginmgr.PluginUpdate) error {
 	mgr := pluginmgr.New(api, agentLogger())
-	if plugins == nil {
-		var err error
-		if plugins, err = mgr.PlanUpdates(ctx, nil, runtime.GOOS, runtime.GOARCH); err != nil {
-			return err
-		}
-	}
 	var updated int
 	for _, p := range plugins {
 		if p.State != pluginmgr.UpdateNeeded {
 			continue
 		}
-		inst, err := mgr.Install(ctx, p.ID, runtime.GOOS, runtime.GOARCH)
+		inst, err := mgr.InstallPlanned(ctx, p, runtime.GOOS, runtime.GOARCH)
 		if err != nil {
 			return msg.Err.T("plugin.update.failed", "updating {plugin}: {err}", "plugin", p.ID, "err", err)
 		}

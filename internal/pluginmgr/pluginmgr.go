@@ -195,6 +195,19 @@ func installable(cat catalog.Response, pluginID, goos, goarch string) (catalog.A
 // Nothing is recorded or reported from here: the executable on disk is the
 // record, and the host inventory the caller sends next is the report.
 func (m *Manager) Install(ctx context.Context, pluginID, goos, goarch string) (Installed, error) {
+	return m.install(ctx, pluginID, goos, goarch, "")
+}
+
+// InstallPlanned installs the build u was planned with, and nothing else: a
+// catalog that offers other bytes by now, such as an older build after a
+// Server change, is refused, since the person confirmed the planned one.
+func (m *Manager) InstallPlanned(ctx context.Context, u PluginUpdate, goos, goarch string) (Installed, error) {
+	return m.install(ctx, u.ID, goos, goarch, u.OfferedDigest)
+}
+
+// install is Install, refusing a catalog build whose digest is not planned
+// when planned is set.
+func (m *Manager) install(ctx context.Context, pluginID, goos, goarch, planned string) (Installed, error) {
 	cat, err := m.readCatalog(ctx)
 	if err != nil {
 		return Installed{}, err
@@ -202,6 +215,9 @@ func (m *Manager) Install(ctx context.Context, pluginID, goos, goarch string) (I
 	artifact, err := installable(cat, pluginID, goos, goarch)
 	if err != nil {
 		return Installed{}, err
+	}
+	if planned != "" && artifact.SHA256 != planned {
+		return Installed{}, msg.Err.T("plugin.update.offer_changed", "the Marketplace's build of {plugin} changed after the plan, so nothing was installed; run the update again to see the new plan", "plugin", pluginID)
 	}
 
 	// Everything is checked on a temporary file beside the installed one, which
