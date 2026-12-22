@@ -182,3 +182,100 @@ func TestAnUpdateInstallsOnlyThePlannedBuild(t *testing.T) {
 		t.Fatalf("installed %q, want the planned build", got)
 	}
 }
+
+// Before `update` replaces the Agent, each Plugin it updates is downloaded and
+// checked beside the installed one, a build only the new Agent runs included.
+// One that cannot be prepared fails the whole step: the installed builds stay
+// and nothing is left staged, so the Agent is not replaced either.
+func TestStageUpdatesPreparesEveryPluginOrNone(t *testing.T) {
+	const next = "99.0.0" // a contract this Agent does not run
+	digest := func(body string) string {
+		sum := sha256.Sum256([]byte(body))
+		return hex.EncodeToString(sum[:])
+	}
+	contracts := map[string]string{"apache": plugincontract.ContractVersion, "nginx": next}
+	var broken string // the Plugin whose download fails
+	mux := http.NewServeMux()
+	var entries []catalog.Plugin
+	for id, contract := range contracts {
+		path := wire.APIPrefix + catalog.PluginArtifactPath(id, "linux", "amd64")
+		entries = append(entries, catalog.Plugin{ID: id, Version: "2.0.0", Party: catalog.PartyFirst, ContractVersion: contract,
+			Artifacts: []catalog.Artifact{{OS: "linux", Arch: "amd64", SHA256: digest(id + " new"), URL: path}}})
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			if broken == id {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_, _ = w.Write([]byte(id + " new"))
+		})
+	}
+	mux.HandleFunc(wire.APIPrefix+catalog.RouteCatalog, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(catalog.Response{Plugins: entries})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	m := newManager(t, srv, answer(), nil)
+	m.runDescribe = func(_ context.Context, path string) ([]byte, error) {
+		desc := answer()
+		if b, _ := os.ReadFile(path); string(b) == "nginx new" {
+			desc.ContractVersion = next
+		}
+		return mustJSON(desc), nil
+	}
+	if err := os.MkdirAll(m.installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for id := range contracts {
+		if err := os.WriteFile(filepath.Join(m.installDir, id), []byte(id+" old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := func() int {
+		entries, err := os.ReadDir(m.installDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	ctx := context.Background()
+	plan, err := m.PlanUpdates(ctx, nil, "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	breaking, _ := plugincontract.BreakingVersion(next)
+	accepts := append(AcceptedContracts(), breaking)
+
+	broken = "nginx"
+	if staged, err := m.StageUpdates(ctx, plan, "linux", "amd64", accepts); err == nil || staged != nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("StageUpdates with a failed download = %+v, %v; want it refused", staged, err)
+	}
+	if n := files(); n != 2 {
+		t.Fatalf("%d files in the Plugin directory, want only the 2 installed", n)
+	}
+
+	broken = ""
+	staged, err := m.StageUpdates(ctx, plan, "linux", "amd64", accepts)
+	if err != nil || len(staged) != 2 {
+		t.Fatalf("StageUpdates = %+v, %v; want both Plugins", staged, err)
+	}
+	for _, s := range staged {
+		if b, _ := os.ReadFile(s.Staged); string(b) != s.ID+" new" || s.Contract != contracts[s.ID] {
+			t.Errorf("%s staged as %q on contract %s", s.ID, b, s.Contract)
+		}
+		if b, _ := os.ReadFile(s.Path); string(b) != s.ID+" old" {
+			t.Errorf("%s installed = %q, want it untouched", s.ID, b)
+		}
+	}
+	DiscardStaged(staged)
+	if n := files(); n != 2 {
+		t.Fatalf("%d files after discarding, want 2", n)
+	}
+
+	// An Agent that does not run nginx's new build leaves it as it is.
+	staged, err = m.StageUpdates(ctx, plan, "linux", "amd64", AcceptedContracts())
+	if err != nil || len(staged) != 1 || staged[0].ID != "apache" {
+		t.Fatalf("StageUpdates for an Agent on this contract = %+v, %v; want apache alone", staged, err)
+	}
+	DiscardStaged(staged)
+}

@@ -44,8 +44,7 @@ func Contract(ctx context.Context, path string) string {
 // Strands names the installed Plugins a build accepting the breaking versions
 // accepts would refuse. installed maps each Plugin to the contract version it
 // answered describe with; updates maps those about to be updated to the
-// contract version of the build replacing them, which is the one judged, and
-// a Plugin updated from a catalog that does not say is not judged. An Agent
+// contract version of the build replacing them, which is the one judged. An Agent
 // two breaking versions ahead of a Plugin refuses it: every check-in reports
 // it as not answering and every Deployment through it fails, so `update`
 // refuses to strand one.
@@ -56,9 +55,6 @@ func Strands(accepts []string, installed map[string]string, updates map[string]s
 	var out []string
 	for id, contract := range installed {
 		if next, ok := updates[id]; ok {
-			if next == "" {
-				continue
-			}
 			contract = next
 		}
 		breaking, ok := plugincontract.BreakingVersion(contract)

@@ -23,7 +23,7 @@ easyssl-agent register --server <url> --reactivation-token <token>    resume a d
 easyssl-agent run                                                     the service loop (periodic check-in)
 easyssl-agent status                                                  print local state and what the Server says
 easyssl-agent version [--contract | --contracts]                      print this build's version, the contract version it speaks, or those it accepts from a Plugin
-easyssl-agent update [--check] [--agent-only] [--yes]                 update the Agent, then its Plugins, to the builds the Server offers
+easyssl-agent update [--check] [--agent-only] [--yes]                 update the Agent and its Plugins to the builds the Server offers
 easyssl-agent plugin catalog                                          list the Plugins the Marketplace offers for this host
 easyssl-agent plugin install <name>... [--yes]                        install Plugins from the Marketplace
 easyssl-agent plugin list                                             list the installed Plugins
@@ -262,10 +262,11 @@ print.
 
 ## Updating
 
-`sudo easyssl-agent update` brings the Agent, then its Plugins, to the builds
-the catalog of the Server it is registered with offers. The Agent goes first,
-because an Agent too old for the current Plugins refuses them; the new Agent
-then updates the Plugins, as `easyssl-agent plugin update --yes` would.
+`sudo easyssl-agent update` brings the Agent and its Plugins to the builds the
+catalog of the Server it is registered with offers. When the Agent changes,
+they change together or not at all: every build is downloaded and checked
+before anything is replaced, so one Plugin that cannot be downloaded leaves the
+whole host as it was.
 `--check` only prints what would change, `--agent-only` leaves the Plugins as
 they are, and `--yes` skips the confirmation.
 
@@ -276,12 +277,13 @@ same holds for each Plugin, except that `plugin update --allow-downgrade`
 installs an older Marketplace build when that is the intent. The
 new build is downloaded beside the installed one as `easyssl-agent.new`, its
 SHA-256 is checked, and it is run once (`easyssl-agent version`) to prove it
-runs on this host and is the version offered. Only then is it renamed into
-place, keeping the previous build as `easyssl-agent.prev`, and the service
-restarted. The update is done once the new build's service has a check-in
+runs on this host and is the version offered. Each Plugin's new build is
+downloaded and checked the same way in the Plugin directory. Only then are they
+all renamed into place, keeping the previous builds as `easyssl-agent.prev` and
+`<plugin>.prev`, and the service restarted. The update is done once the new build's service has a check-in
 accepted, which it records in `/var/lib/easyssl/checked-in`; if the service is
 found not active before then, at looks a second apart for at most fifteen
-seconds, the previous build is put back and the service restarted on it.
+seconds, every previous build is put back and the service restarted on them.
 
 Before the swap, the new build is asked which contract versions it accepts
 from a Plugin (`easyssl-agent version --contracts`), and every installed

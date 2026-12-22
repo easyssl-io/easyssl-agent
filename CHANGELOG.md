@@ -9,6 +9,10 @@ Built against `easyssl-contract` 0.2.9. `uninstall` says, before it asks, how
 many Certificates are deployed through this Agent and which will stop renewing
 and sending notifications because no other active Agent is linked to them. With
 `--yes` it prints them and goes on, and when the Server cannot say, it says so.
+`update` downloads and checks the new Agent and every Plugin it updates before
+replacing any of them, then replaces them together and puts all the previous
+builds back if the new Agent does not stay up. A Plugin that could not be
+updated no longer leaves a new Agent that refuses it.
 
 ## 0.2.15
 

@@ -4,13 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/selfupdate"
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-agent/internal/service"
-	"github.com/easyssl-io/easyssl-contract/plugincontract"
 	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
@@ -47,9 +45,9 @@ func cmdVersion(args []string) error {
 	return nil
 }
 
-// cmdUpdate brings the Agent, then its Plugins, to the builds the Server's
-// catalog offers. The Agent goes first, because an Agent too old for the
-// current Plugins refuses them; the Plugins are then updated by the new Agent.
+// cmdUpdate brings the Agent and its Plugins to the builds the Server's
+// catalog offers, all together or not at all, because an Agent and a Plugin
+// two breaking contract versions apart do not run together.
 // --agent-only leaves the Plugins alone, and --check changes nothing.
 func cmdUpdate(ctx context.Context, args []string) error {
 	fs, yes, check, agentOnly := updateFlags()
@@ -98,16 +96,6 @@ func cmdUpdate(ctx context.Context, args []string) error {
 		printPluginPlan(plugins)
 	}
 	pluginsNeeded := countNeeded(plugins)
-	// A Plugin whose offered build this Agent does not run may be run by the
-	// new one, which plans again after it replaces this one.
-	pending := map[string]string{}
-	if plan.Needed {
-		for _, p := range plugins {
-			if p.State == pluginmgr.UpdateNeedsAgent {
-				pending[p.ID] = p.OfferedContract
-			}
-		}
-	}
 	if *check {
 		return nil
 	}
@@ -122,82 +110,76 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	if !plan.Needed {
 		return updatePlugins(ctx, cfg, api, plugins)
 	}
-	// Each Plugin about to be updated, to the contract its new build was made
-	// against: under the new Agent, that build is the one that runs.
-	updating := map[string]string{}
-	if !*agentOnly {
-		for _, p := range plugins {
-			if p.State == pluginmgr.UpdateNeeded {
-				updating[p.ID] = p.OfferedContract
-			}
-		}
-	}
-	if err := updateAgent(ctx, api, plan, updating, pending, *agentOnly); err != nil {
-		return err
-	}
-	if pluginsNeeded == 0 && len(pending) == 0 {
-		return nil
-	}
-	// The new build installs the Plugins: it is the one that runs them, and the
-	// one whose contract version they were built for.
-	// #nosec G204 -- the installed Agent binary, just verified and swapped in.
-	run := exec.CommandContext(ctx, service.BinaryPath, "plugin", "update", "--yes")
-	run.Env = append(os.Environ(), selfupdate.LockHeldEnv+"=1")
-	run.Stdin, run.Stdout, run.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return run.Run()
+	return updateAgent(ctx, api, plan, plugins, *agentOnly)
 }
 
-// updateAgent replaces the installed Agent with the planned build and restarts
-// the service, putting the previous build back if the service does not stay
-// up on the new one. It refuses, before replacing anything, a build that
-// would refuse an installed Plugin not in updating. A Plugin in pending, whose
-// offered build this Agent does not run, counts as updated when the new build
-// runs that build, since it will then install it, and as left otherwise.
-func updateAgent(ctx context.Context, api *serverapi.Client, plan selfupdate.Plan, updating, pending map[string]string, agentOnly bool) error {
+// updateAgent replaces the installed Agent with the planned build, together
+// with the Plugins plugins updates, and restarts the service. Every build is
+// downloaded and checked before anything is replaced, and every previous one
+// is put back if the service does not stay up. It refuses, before replacing
+// anything, an Agent that would refuse a Plugin left on this host. A Plugin
+// whose offered build only the new Agent runs is updated with it.
+func updateAgent(ctx context.Context, api *serverapi.Client, plan selfupdate.Plan, plugins []pluginmgr.PluginUpdate, agentOnly bool) error {
 	staged, err := selfupdate.Stage(ctx, api, plan, service.BinaryPath)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(staged) // a no-op once renamed
 	if contract, refused := serverRefuses(ctx, api, staged); refused {
-		_ = os.Remove(staged)
 		return msg.Err.T("update.contract_refused", "the Server offers Agent {version}, but does not accept the contract {contract} it speaks, so nothing was changed", "version", plan.Offered, "contract", contract)
 	}
-	contracts, err := pluginmgr.New(api, agentLogger()).Contracts(ctx)
+	mgr := pluginmgr.New(api, agentLogger())
+	contracts, err := mgr.Contracts(ctx)
 	if err != nil {
-		_ = os.Remove(staged)
 		return err
 	}
 	accepts := selfupdate.Accepts(ctx, staged)
-	for id, contract := range pending {
-		if breaking, ok := plugincontract.BreakingVersion(contract); ok && slices.Contains(accepts, breaking) {
-			updating[id] = contract
-		}
+	stagedPlugins, err := mgr.StageUpdates(ctx, plugins, runtime.GOOS, runtime.GOARCH, accepts)
+	if err != nil {
+		return err
+	}
+	defer pluginmgr.DiscardStaged(stagedPlugins)
+	updating := map[string]string{}
+	var replacements []selfupdate.Replacement
+	for _, p := range stagedPlugins {
+		updating[p.ID] = p.Contract
+		replacements = append(replacements, selfupdate.Replacement{Path: p.Path, Staged: p.Staged})
 	}
 	if stranded := selfupdate.Strands(accepts, contracts, updating); len(stranded) > 0 {
-		_ = os.Remove(staged)
 		names := strings.Join(stranded, ", ")
 		if agentOnly {
 			return msg.Err.T("update.strands.agent_only", "Agent {version} would refuse {plugins}, built against a contract it no longer speaks, so nothing was changed. Update the Agent and its Plugins together: sudo easyssl-agent update", "version", plan.Offered, "plugins", names)
 		}
 		return msg.Err.T("update.strands", "Agent {version} would refuse {plugins}, built against a contract it no longer speaks, and the Marketplace offers no build of them it runs, so nothing was changed", "version", plan.Offered, "plugins", names)
 	}
-	if err := selfupdate.Swap(service.BinaryPath, staged); err != nil {
-		_ = os.Remove(staged)
+	// The Agent goes last: until it is replaced, running `update` again after a
+	// kill still finds an update to complete.
+	replacements = append(replacements, selfupdate.Replacement{Path: service.BinaryPath, Staged: staged})
+	var restarted time.Time
+	start := func() error {
+		restarted = time.Now()
+		return service.Start()
+	}
+	stays := func() bool {
+		fmt.Println(msg.T("update.agent.watching", "Agent {version} started; waiting for its first check-in…", "version", plan.Offered))
+		return selfupdate.Settle(ctx, service.State, func() bool { return identity.CheckedInSince(plan.Offered, restarted) }, time.Second, 15*time.Second)
+	}
+	err = selfupdate.Replace(replacements, start, stays)
+	var restore selfupdate.RestoreError
+	switch {
+	case errors.As(err, &restore):
+		return msg.Err.T("update.restore_failed", "the new Agent did not stay up, and putting the previous builds back failed: {err}; each is kept beside the installed one, ending in {suffix}", "err", restore, "suffix", selfupdate.Previous(""))
+	case errors.Is(err, selfupdate.ErrRolledBack):
+		return msg.Err.T("update.rolled_back", "the service did not stay up on Agent {version}, so the previous build ({previous}) is back, with its Plugins as they were", "version", plan.Offered, "previous", plan.Current)
+	case err != nil:
 		return err
 	}
-	restarted := time.Now()
-	err = service.Start()
-	if err == nil {
-		fmt.Println(msg.T("update.agent.watching", "Agent {version} started; waiting for its first check-in…", "version", plan.Offered))
-	}
-	if err != nil || !selfupdate.Settle(ctx, service.State, func() bool { return identity.CheckedInSince(plan.Offered, restarted) }, time.Second, 15*time.Second) {
-		if rerr := selfupdate.Restore(service.BinaryPath); rerr != nil {
-			return msg.Err.T("update.restore_failed", "the new Agent did not stay up, and putting the previous one back failed: {err}; it is kept as {path}", "err", rerr, "path", service.BinaryPath+".prev")
-		}
-		_ = service.Start()
-		return msg.Err.T("update.rolled_back", "the service did not stay up on Agent {version}, so the previous build ({previous}) is back", "version", plan.Offered, "previous", plan.Current)
-	}
 	fmt.Println(msg.T("update.agent.done", "✓ Agent updated to {version}; the service restarted on it", "version", plan.Offered))
+	// The restarted service reports the new Plugins at its first check-in.
+	for _, p := range stagedPlugins {
+		_ = os.Remove(selfupdate.Previous(p.Path))
+		fmt.Println(msg.T("plugin.update.done", "✓ {plugin} updated to {version}", "plugin", p.ID, "version", p.Version))
+	}
 	return nil
 }
 
@@ -220,7 +202,8 @@ func serverRefuses(ctx context.Context, api *serverapi.Client, staged string) (s
 func cmdPluginUpdate(ctx context.Context, args []string) error {
 	fs, yes, check, downgrade := pluginUpdateFlags()
 	_ = fs.Parse(args)
-	// Run by an `update` that holds the lock for it, it takes none.
+	// Run by the `update` of an Agent before 0.2.16, which holds the lock for
+	// it, it takes none.
 	if !*check && os.Getenv(selfupdate.LockHeldEnv) == "" {
 		unlock, err := selfupdate.Lock(identity.UpdateLockPath())
 		if err != nil {

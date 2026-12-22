@@ -24,7 +24,6 @@ func TestStrands(t *testing.T) {
 		{"its update runs under the new Agent", []string{"0.3", "0.2"}, map[string]string{"nginx": "0.3.0"}, []string{"odd"}},
 		{"its update does not", []string{"0.3", "0.2"}, map[string]string{"nginx": "0.1.1"}, []string{"nginx", "odd"}},
 		{"an update to a running build is judged by its build", []string{"0.3", "0.2"}, map[string]string{"apache": "0.1.0"}, []string{"apache", "nginx", "odd"}},
-		{"a catalog that does not say", []string{"0.3", "0.2"}, map[string]string{"nginx": ""}, []string{"odd"}},
 		{"an older range", []string{"0.2", "0.1"}, nil, []string{"generic-cli", "odd"}},
 		{"a build that cannot say", nil, nil, nil},
 	} {
