@@ -105,6 +105,14 @@ func (c *Client) RegistrationStatus(ctx context.Context, token string) (wire.Reg
 	return out, err
 }
 
+// OwnCertificates asks what deactivating this Agent reaches. A Server older than
+// the route refuses it as it refuses any path it does not know.
+func (c *Client) OwnCertificates(ctx context.Context, token string) (wire.AgentCertificates, error) {
+	var out wire.AgentCertificates
+	err := c.do(ctx, http.MethodGet, wire.RouteAgentMeCertificates, token, nil, &out)
+	return out, err
+}
+
 // ReportInventory PUTs the whole host inventory, replacing what the Server
 // holds for this Agent. Called only when a check-in answered ReportInventory.
 func (c *Client) ReportInventory(ctx context.Context, token string, inv wire.Inventory) error {

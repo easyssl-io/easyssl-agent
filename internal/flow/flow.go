@@ -550,6 +550,10 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 			"server", cfg.ServerURL, "organization", cfg.Organization()))
 	}
 
+	if installed {
+		warnCertificates(ctx, os.Stdout, cfg, token)
+	}
+
 	t := openTerminal()
 	if t != nil {
 		defer t.close()
@@ -606,6 +610,55 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	offerPluginRemoval(t)
 	offerKeyRemoval(t)
 	return nil
+}
+
+// namedCertificates is how many Certificates a list names before the rest
+// become a count.
+const namedCertificates = 3
+
+// warnCertificates says what uninstalling reaches, before it is confirmed: the
+// Certificates deployed through this Agent, and the ones nothing else would
+// renew or tell about. When the Server cannot say, it says that instead, since
+// silence would read as "none". An Agent the Server no longer accepts, or has
+// not authorized yet, has nothing to lose.
+func warnCertificates(ctx context.Context, w io.Writer, cfg identity.Config, token string) {
+	certificates, err := func() (wire.AgentCertificates, error) {
+		api, err := serverapi.New(cfg.ServerURL)
+		if err != nil {
+			return wire.AgentCertificates{}, err
+		}
+		return api.OwnCertificates(ctx, token)
+	}()
+	if err != nil {
+		if apiErr, ok := errors.AsType[*serverapi.APIError](err); ok && (apiErr.Code == wire.CodeUnknownToken || apiErr.Code == wire.CodeAgentNotActive) {
+			return
+		}
+		fmt.Fprintln(w, msg.T("uninstall.certificates.unknown", "! Which Certificates depend on this Agent is unknown: {err}", "err", err))
+		return
+	}
+	deployed, pausing := certificates.Deployed, certificates.Pausing
+	if len(deployed) > 0 {
+		fmt.Fprintln(w, msg.N("uninstall.certificates.deployed", len(deployed),
+			"! 1 Certificate is deployed through this Agent.",
+			"! {n} Certificates are deployed through this Agent."))
+	}
+	if len(pausing) == 0 {
+		printCertificates(w, deployed)
+		return
+	}
+	fmt.Fprintln(w, msg.N("uninstall.certificates.pausing", len(pausing),
+		"! 1 Certificate will stop renewing and sending notifications, because no other active Agent is linked to it:",
+		"! {n} Certificates will stop renewing and sending notifications, because no other active Agent is linked to them:"))
+	printCertificates(w, pausing)
+}
+
+func printCertificates(w io.Writer, certificates []wire.CertificateName) {
+	for _, c := range certificates[:min(len(certificates), namedCertificates)] {
+		fmt.Fprintf(w, "    %s (%s)\n", c.PrimaryName, c.ID)
+	}
+	if rest := len(certificates) - namedCertificates; rest > 0 {
+		fmt.Fprintln(w, msg.T("uninstall.certificates.more", "    and {rest} more", "rest", rest))
+	}
 }
 
 // deactivateOnServer tells the Server this token is done with. Every outcome is

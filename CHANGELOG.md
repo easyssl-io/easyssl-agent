@@ -3,6 +3,13 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.2.16
+
+Built against `easyssl-contract` 0.2.9. `uninstall` says, before it asks, how
+many Certificates are deployed through this Agent and which will stop renewing
+and sending notifications because no other active Agent is linked to them. With
+`--yes` it prints them and goes on, and when the Server cannot say, it says so.
+
 ## 0.2.15
 
 Built against `easyssl-contract` 0.2.8. When a `deploy` or `relocate` is

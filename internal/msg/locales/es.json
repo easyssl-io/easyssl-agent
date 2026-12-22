@@ -324,6 +324,16 @@
   "status.token.stored": "guardado en {path}",
   "uninstall.aborted": "Cancelado; no se cambió nada.",
   "uninstall.binary_removed": "✓ {path} eliminado",
+  "uninstall.certificates.deployed": {
+    "one": "! 1 Certificado está desplegado a través de este Agente.",
+    "other": "! {n} Certificados están desplegados a través de este Agente."
+  },
+  "uninstall.certificates.more": "    y {rest} más",
+  "uninstall.certificates.pausing": {
+    "one": "! 1 Certificado dejará de renovarse y de enviar notificaciones, porque ningún otro Agente activo está vinculado a él:",
+    "other": "! {n} Certificados dejarán de renovarse y de enviar notificaciones, porque ningún otro Agente activo está vinculado a ellos:"
+  },
+  "uninstall.certificates.unknown": "! No se sabe qué Certificados dependen de este Agente: {err}",
   "uninstall.confirm.leftovers": "¿Eliminar el Agente y sus archivos? [s/N]: ",
   "uninstall.confirm.registered": "¿Eliminar el Agente de este host y desactivarlo en {organization}? [s/N]: ",
   "uninstall.deactivate.already": "✓ el Servidor ya no acepta este token (el Agente ya estaba desactivado o eliminado)",
