@@ -150,7 +150,7 @@ func Install(root, binary string) ([]string, error) {
 }
 
 // Refresh rewrites the files already in place that are not this build's, such
-// as those of an Agent before 0.2.16, which listed its commands; it adds none.
+// as those of an Agent before 0.3.0, which listed its commands; it adds none.
 func Refresh(root, binary string) error {
 	var errs []error
 	for _, p := range places {

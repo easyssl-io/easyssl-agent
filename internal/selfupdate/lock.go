@@ -9,7 +9,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 )
 
-// LockHeldEnv is set by the `update` of an Agent before 0.2.16, which holds the
+// LockHeldEnv is set by the `update` of an Agent before 0.3.0, which holds the
 // lock and updates the Plugins by running this build as `plugin update`: that
 // one takes no lock, rather than refusing the update it is part of.
 const LockHeldEnv = "EASYSSL_UPDATE_LOCK_HELD"

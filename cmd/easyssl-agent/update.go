@@ -315,7 +315,7 @@ func serverRefuses(ctx context.Context, api *serverapi.Client, staged string) (s
 func cmdPluginUpdate(ctx context.Context, args []string) error {
 	fs, yes, check, downgrade := pluginUpdateFlags()
 	_ = fs.Parse(args)
-	// Run by the `update` of an Agent before 0.2.16, which holds the lock for
+	// Run by the `update` of an Agent before 0.3.0, which holds the lock for
 	// it, it takes none.
 	if !*check && os.Getenv(selfupdate.LockHeldEnv) == "" {
 		unlock, err := selfupdate.Lock(identity.UpdateLockPath())

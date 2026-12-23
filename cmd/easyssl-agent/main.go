@@ -448,7 +448,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	msg.SetLanguage(l10n.English)
 
 	logger := agentLogger()
-	// The completion an Agent before 0.2.16 installed lists that build's
+	// The completion an Agent before 0.3.0 installed lists that build's
 	// commands; this one's asks the installed build. Where none was installed,
 	// none is added.
 	if err := completion.Refresh("", service.BinaryPath); err != nil {
