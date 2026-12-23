@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/easyssl-io/easyssl-agent/internal/flow"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
+	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-contract/catalog"
 	"github.com/easyssl-io/easyssl-contract/wire"
@@ -227,6 +229,23 @@ func TestGroupsAnswerHelp(t *testing.T) {
 	} {
 		if err != nil {
 			t.Errorf("%s --help = %v", name, err)
+		}
+	}
+}
+
+// The help names the codes: without them a reader has nothing to type.
+func TestLanguageHelpAndCompletionNameTheCodes(t *testing.T) {
+	var b strings.Builder
+	fs := languageFlags()
+	fs.SetOutput(&b)
+	fs.Usage()
+	offered := strings.Join(completionTree().Offer([]string{"config", "language", ""}), " ")
+	for _, l := range l10n.Supported() {
+		if !strings.Contains(b.String(), msg.Describe(l)) {
+			t.Errorf("the help lacks %s:\n%s", msg.Describe(l), b.String())
+		}
+		if !strings.Contains(offered, l) {
+			t.Errorf("completion lacks %s: %q", l, offered)
 		}
 	}
 }

@@ -428,7 +428,7 @@
   "plugin.update.done": "✓ {plugin} actualizado a {version}",
   "status.label.version": "versión",
   "status.label.contract": "contrato",
-  "help.language.summary": "Muestra el idioma en que hablan los comandos del Agente de este host, o guarda otro.",
+  "help.language.summary": "Muestra el idioma en que hablan los comandos del Agente de este host, o guarda otro.\n\nIdiomas: {supported}",
   "help.language.usage": "uso: easyssl-agent config language [<código>]",
   "help.migrate.summary": "Mueve los certificados que sirven los servidores web fuera de los directorios de certbot, a rutas donde easySSL puede desplegar, y cambia la configuración que los nombra.",
   "help.migrate.usage": "uso: easyssl-agent migrate",

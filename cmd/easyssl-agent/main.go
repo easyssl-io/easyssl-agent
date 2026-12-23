@@ -1104,7 +1104,7 @@ func migrateFlags() (fs *flag.FlagSet) {
 func languageFlags() (fs *flag.FlagSet) {
 	fs = newFlagSet("config language",
 		msg.T("help.language.usage", "usage: easyssl-agent config language [<code>]"),
-		msg.T("help.language.summary", "Prints the language this host's Agent commands speak, or saves another."))
+		msg.T("help.language.summary", "Prints the language this host's Agent commands speak, or saves another.\n\nLanguages: {supported}", "supported", msg.SupportedList()))
 	return
 }
 
