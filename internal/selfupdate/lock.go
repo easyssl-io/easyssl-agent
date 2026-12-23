@@ -10,15 +10,15 @@ import (
 )
 
 // LockHeldEnv is set by the `update` of an Agent before 0.2.16, which holds the
-// lock and updates the Plugins by running this build's `plugin update`: that
+// lock and updates the Plugins by running this build as `plugin update`: that
 // one takes no lock, rather than refusing the update it is part of.
 const LockHeldEnv = "EASYSSL_UPDATE_LOCK_HELD"
 
 // ErrLocked: another update holds the lock.
-var ErrLocked = msg.Err.T("update.locked", "another `easyssl-agent update` or `plugin update` is running on this host; run this again once it ends")
+var ErrLocked = msg.Err.T("update.locked", "another `easyssl-agent update` or `plugins update` is running on this host; run this again once it ends")
 
 // Lock takes the host's update lock at path, refusing at once while another
-// `update` or `plugin update` holds it, and returns the function that
+// `update` or `plugins update` holds it, and returns the function that
 // releases it. Held from reading the installed build until the last rollback,
 // it keeps two updates from both planning against the same build and then
 // overwriting each other's Previous and Staged files, which can lose the only

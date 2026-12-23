@@ -71,7 +71,7 @@ func entries(t Tree) []entry {
 }
 
 const header = "# Shell completion for " + Command + ", written by " + Command + ".\n" +
-	"# `sudo " + Command + " completion remove` deletes it.\n"
+	"# `sudo " + Command + " config completion remove` deletes it.\n"
 
 func bash(t Tree) string {
 	var b strings.Builder

@@ -16,11 +16,19 @@ updated no longer leaves a new Agent that refuses it.
 
 A host can update its Agent and Plugins by itself every night. The installer
 asks, with yes as the default, and turns it on when there is no terminal to ask
-on; `--auto-update=false` leaves it off, and `easyssl-agent auto-update on` or
-`off` changes it later. A host already registered keeps it off until then.
+on; `--auto-update=false` leaves it off, and `easyssl-agent config
+auto-update on` or `off` changes it later. A host already registered keeps it
+off until then.
 Builds that were rolled back are not tried again until the Server offers
 others. `status` and the inventory say whether it is on and how the last update
 ended.
+
+Commands were renamed, and the old names are gone: `plugin` is now `plugins`,
+`encryption-password` is `encryption-passwords`, and `language` and
+`completion` are under `config`, beside `auto-update`. `easyssl-agent` alone
+lists every command with what it does. `run`, which the service runs, still
+works and is no longer listed. An `update` from an earlier version still
+finishes on this one.
 
 ## 0.2.15
 

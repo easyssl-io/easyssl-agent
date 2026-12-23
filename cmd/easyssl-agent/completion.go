@@ -10,15 +10,17 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 )
 
-// commandTree is every command word main dispatches, for shell completion:
-// the top level and each group's subcommands. A command added to main's switch
-// or to a group's is added here; TestCommandTreeMatchesTheCommands holds it to
-// commandFlags.
+// commandTree is every command word main dispatches, for shell completion and
+// the help: the top level and each group's subcommands. A command added to
+// main's switch or to a group's is added here;
+// TestCommandTreeMatchesTheCommands holds it to commandFlags. `run` is not
+// here, so neither offers it (usageText).
 var commandTree = map[string][]string{
-	"":                    {"register", "run", "status", "update", "auto-update", "uninstall", "migrate", "plugin", "encryption-password", "completion", "language", "version", "help"},
-	"plugin":              {"catalog", "install", "list", "update"},
-	"encryption-password": {"generate", "add", "show", "list", "remove"},
-	"completion":          {"install", "remove", "bash", "zsh", "fish"},
+	"":                     {"register", "status", "update", "plugins", "encryption-passwords", "migrate", "config", "uninstall", "version", "help"},
+	"plugins":              {"catalog", "install", "list", "update"},
+	"encryption-passwords": {"generate", "add", "show", "list", "remove"},
+	"config":               {"language", "auto-update", "completion"},
+	"config completion":    {"install", "remove", "bash", "zsh", "fish"},
 }
 
 // completionTree is commandTree with each command's flags, read from the flag
@@ -29,6 +31,7 @@ func completionTree() completion.Tree {
 	for k, v := range commandFlags {
 		flags[k] = v
 	}
+	delete(flags, "run")
 	for path, f := range flags {
 		var names []string
 		f().VisitAll(func(fl *flag.Flag) { names = append(names, "--"+fl.Name) })
@@ -40,8 +43,9 @@ func completionTree() completion.Tree {
 
 // cmdCompletion installs, removes or prints the shell completion.
 func cmdCompletion(args []string) error {
-	if len(args) == 0 {
-		return msg.Err.T("completion.usage", "usage: easyssl-agent completion <install|remove|bash|zsh|fish>")
+	usage := msg.T("completion.usage", "usage: easyssl-agent config completion <install|remove|bash|zsh|fish>")
+	if done, err := groupHelp(usage, args); done {
+		return err
 	}
 	switch args[0] {
 	case "install":
@@ -90,15 +94,15 @@ func installCompletion() error {
 // completionInstallFlags is `completion install`'s flags, shared by the
 // command and by the root check, which reads a help request with them.
 func completionInstallFlags() *flag.FlagSet {
-	return newFlagSet("completion install",
-		msg.T("help.completion_install.usage", "usage: easyssl-agent completion install"),
+	return newFlagSet("config completion install",
+		msg.T("help.completion_install.usage", "usage: easyssl-agent config completion install"),
 		msg.T("help.completion_install.summary", "Installs tab completion of easyssl-agent for bash, zsh and fish, for each one whose completion is present on this host. It works from the next shell opened."))
 }
 
 // completionRemoveFlags is `completion remove`'s flags, shared by the command
 // and by the root check, which reads a help request with them.
 func completionRemoveFlags() *flag.FlagSet {
-	return newFlagSet("completion remove",
-		msg.T("help.completion_remove.usage", "usage: easyssl-agent completion remove"),
+	return newFlagSet("config completion remove",
+		msg.T("help.completion_remove.usage", "usage: easyssl-agent config completion remove"),
 		msg.T("help.completion_remove.summary", "Removes the tab completion of easyssl-agent installed on this host."))
 }

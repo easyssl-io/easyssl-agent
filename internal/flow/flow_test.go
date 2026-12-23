@@ -284,7 +284,7 @@ func TestNoPluginHint(t *testing.T) {
 		if (got != "") != c.want {
 			t.Errorf("%s: hint = %q", c.name, got)
 		}
-		if c.want && !strings.Contains(got, "sudo easyssl-agent plugin install <name>") {
+		if c.want && !strings.Contains(got, "sudo easyssl-agent plugins install <name>") {
 			t.Errorf("%s: the hint names no install command: %q", c.name, got)
 		}
 	}

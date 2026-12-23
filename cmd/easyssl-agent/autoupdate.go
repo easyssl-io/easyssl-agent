@@ -27,20 +27,20 @@ import (
 func cmdAutoUpdate(args []string) error {
 	fs := autoUpdateFlags()
 	_ = fs.Parse(args)
-	usage := msg.Err.T("auto_update.usage", "usage: easyssl-agent auto-update [on|off]")
+	usage := msg.Err.T("auto_update.usage", "usage: easyssl-agent config auto-update [on|off]")
 	if fs.NArg() > 1 {
 		return usage
 	}
 	cfg, err := identity.LoadConfig()
 	if err != nil {
-		return stateError("auto-update", err)
+		return stateError("config auto-update", err)
 	}
 	switch fs.Arg(0) {
 	case "":
 		if cfg.AutoUpdate {
 			fmt.Println(msg.T("auto_update.is_on", "Automatic updates are on: every night between 02:00 and 05:00, this host's time."))
 		} else {
-			fmt.Println(msg.T("auto_update.is_off", "Automatic updates are off. Turn them on with: sudo easyssl-agent auto-update on"))
+			fmt.Println(msg.T("auto_update.is_off", "Automatic updates are off. Turn them on with: sudo easyssl-agent config auto-update on"))
 		}
 		return nil
 	case "on", "off":
@@ -60,8 +60,8 @@ func cmdAutoUpdate(args []string) error {
 }
 
 func autoUpdateFlags() *flag.FlagSet {
-	return newFlagSet("auto-update",
-		msg.T("help.auto_update.usage", "usage: easyssl-agent auto-update [on|off]"),
+	return newFlagSet("config auto-update",
+		msg.T("help.auto_update.usage", "usage: easyssl-agent config auto-update [on|off]"),
 		msg.T("help.auto_update.summary", "Prints whether this host updates its Agent and Plugins every night, or turns that on or off."))
 }
 

@@ -129,7 +129,7 @@ func (e DigestMismatchError) Error() string {
 }
 
 // Installable is whether each of pluginIDs is one Install would fetch, judged
-// from the catalog alone, so `plugin install` can refuse before it asks the
+// from the catalog alone, so `plugins install` can refuse before it asks the
 // person to authorize anything. Install judges again, since the catalog can
 // change in between.
 func (m *Manager) Installable(ctx context.Context, pluginIDs []string, goos, goarch string) error {

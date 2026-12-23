@@ -12,7 +12,7 @@ import (
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 )
 
-// UpdateState is what `plugin update` does with one installed Plugin.
+// UpdateState is what `plugins update` does with one installed Plugin.
 type UpdateState string
 
 const (
@@ -37,7 +37,7 @@ const (
 )
 
 // AllowDowngrade marks every UpdateOlder in plan as UpdateNeeded, for
-// `plugin update --allow-downgrade`.
+// `plugins update --allow-downgrade`.
 func AllowDowngrade(plan []PluginUpdate) {
 	for i := range plan {
 		if plan[i].State == UpdateOlder {
@@ -72,7 +72,7 @@ func (m *Manager) PlanUpdates(ctx context.Context, ids []string, goos, goarch st
 	}
 	for _, id := range ids {
 		if !slices.ContainsFunc(installed, func(i Installed) bool { return i.ID == id }) {
-			return nil, msg.Err.T("plugin.update.not_installed", "{plugin} is not installed on this host; install it with `easyssl-agent plugin install {plugin}`", "plugin", id)
+			return nil, msg.Err.T("plugin.update.not_installed", "{plugin} is not installed on this host; install it with `easyssl-agent plugins install {plugin}`", "plugin", id)
 		}
 	}
 	cat, err := m.catalog.Catalog(ctx)

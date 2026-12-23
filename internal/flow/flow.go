@@ -413,9 +413,9 @@ func settleAutoUpdate(t *terminal, flag *bool) bool {
 
 func autoUpdateLine(on bool) string {
 	if on {
-		return msg.T("register.auto_update.on", "✓ Automatic updates  on, every night (turn off: sudo easyssl-agent auto-update off)")
+		return msg.T("register.auto_update.on", "✓ Automatic updates  on, every night (turn off: sudo easyssl-agent config auto-update off)")
 	}
-	return msg.T("register.auto_update.off", "✓ Automatic updates  off (turn on: sudo easyssl-agent auto-update on)")
+	return msg.T("register.auto_update.off", "✓ Automatic updates  off (turn on: sudo easyssl-agent config auto-update on)")
 }
 
 // offerRequiredPlugins installs, after confirmation, the Plugins the resumed
@@ -448,11 +448,11 @@ func offerRequiredPlugins(ctx context.Context, t *terminal, api *serverapi.Clien
 	// guess about a window this program cannot see.
 	fmt.Println(msg.T("register.plugins.consequence", "A Deployment to those Targets fails until each is installed. A Plugin runs with this Agent's privileges, which is root: installing authorizes code execution at that level on this host."))
 	if t == nil {
-		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo easyssl-agent plugin install {plugins}", "plugins", strings.Join(missing, " ")))
+		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo easyssl-agent plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
 	if !msg.Yes(t.prompt(msg.T("register.plugins.confirm", "Install them now? [y/N]: "))) {
-		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo easyssl-agent plugin install {plugins}", "plugins", strings.Join(missing, " ")))
+		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo easyssl-agent plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
 	installed := 0
@@ -550,7 +550,7 @@ func noPluginHint(list func() ([]pluginmgr.Installed, error), getenv func(string
 	if installed, err := list(); err != nil || len(installed) > 0 {
 		return ""
 	}
-	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo easyssl-agent plugin catalog\n  install one: sudo easyssl-agent plugin install <name>")
+	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo easyssl-agent plugins catalog\n  install one: sudo easyssl-agent plugins install <name>")
 }
 
 // rememberOrganization records a name learned after the config was written,

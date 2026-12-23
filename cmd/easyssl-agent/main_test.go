@@ -43,20 +43,20 @@ func TestRootPreflightCoversEveryOperationalCommand(t *testing.T) {
 		{[]string{"status"}, "status"},
 		{[]string{"uninstall", "--yes"}, "uninstall"},
 		{[]string{"migrate"}, "migrate"},
-		{[]string{"plugin", "catalog"}, "plugin catalog"},
-		{[]string{"plugin", "install", "generic-cli"}, "plugin install"},
-		{[]string{"plugin", "list"}, "plugin list"},
-		{[]string{"plugin", "update"}, "plugin update"},
-		{[]string{"encryption-password", "generate", "--name", "web"}, "encryption-password generate"},
-		{[]string{"encryption-password", "add"}, "encryption-password add"},
-		{[]string{"encryption-password", "show"}, "encryption-password show"},
-		{[]string{"encryption-password", "list"}, "encryption-password list"},
-		{[]string{"encryption-password", "remove", "3f9a1c2b"}, "encryption-password remove"},
+		{[]string{"plugins", "catalog"}, "plugins catalog"},
+		{[]string{"plugins", "install", "generic-cli"}, "plugins install"},
+		{[]string{"plugins", "list"}, "plugins list"},
+		{[]string{"plugins", "update"}, "plugins update"},
+		{[]string{"encryption-passwords", "generate", "--name", "web"}, "encryption-passwords generate"},
+		{[]string{"encryption-passwords", "add"}, "encryption-passwords add"},
+		{[]string{"encryption-passwords", "show"}, "encryption-passwords show"},
+		{[]string{"encryption-passwords", "list"}, "encryption-passwords list"},
+		{[]string{"encryption-passwords", "remove", "3f9a1c2b"}, "encryption-passwords remove"},
 		{[]string{"update", "--check"}, "update"},
-		{[]string{"language", "es"}, "language"},
+		{[]string{"config", "language", "es"}, "config language"},
 		// A help flag the flag package would not read, after a positional
 		// argument, runs the command, so root is still required.
-		{[]string{"plugin", "install", "generic-cli", "--help"}, "plugin install"},
+		{[]string{"plugins", "install", "generic-cli", "--help"}, "plugins install"},
 		// --help as a flag's value is that value, not a request for help.
 		{[]string{"register", "--server", "--help"}, "register"},
 	}
@@ -79,8 +79,8 @@ func TestRootPreflightCoversEveryOperationalCommand(t *testing.T) {
 
 // Every root-only command has its flags here, or its help would need root.
 func TestEveryRootCommandHasItsFlags(t *testing.T) {
-	for _, args := range [][]string{{"register"}, {"run"}, {"status"}, {"update"}, {"uninstall"}, {"migrate"}, {"language"},
-		{"plugin", "catalog"}, {"plugin", "install"}, {"plugin", "list"}, {"plugin", "update"}} {
+	for _, args := range [][]string{{"register"}, {"run"}, {"status"}, {"update"}, {"uninstall"}, {"migrate"}, {"config", "language"},
+		{"plugins", "catalog"}, {"plugins", "install"}, {"plugins", "list"}, {"plugins", "update"}} {
 		cmd := rootCommand(args)
 		if _, ok := commandFlags[cmd]; !ok {
 			t.Errorf("%q has no entry in commandFlags", cmd)
@@ -94,13 +94,13 @@ func TestRootPreflightAllowsRootAndNonOperationalCommands(t *testing.T) {
 		args []string
 		euid int
 	}{
-		{"root", []string{"plugin", "install", "generic-cli"}, 0},
+		{"root", []string{"plugins", "install", "generic-cli"}, 0},
 		{"help", []string{"help"}, 1000},
 		{"unknown", []string{"unknown"}, 1000},
-		{"plugin usage", []string{"plugin"}, 1000},
-		{"unknown plugin command", []string{"plugin", "unknown"}, 1000},
-		{"a command's help", []string{"language", "-help"}, 1000},
-		{"a plugin command's help", []string{"plugin", "install", "--help"}, 1000},
+		{"plugin usage", []string{"plugins"}, 1000},
+		{"unknown plugin command", []string{"plugins", "unknown"}, 1000},
+		{"a command's help", []string{"config", "language", "-help"}, 1000},
+		{"a plugin command's help", []string{"plugins", "install", "--help"}, 1000},
 		{"help after a flag", []string{"update", "--check", "-h"}, 1000},
 		{"help after a flag's value", []string{"register", "--server", "https://example.test", "--help"}, 1000},
 	} {
@@ -190,5 +190,43 @@ func TestHelpSaysWhatTheCommandDoes(t *testing.T) {
 	}
 	if got := help(true); !strings.HasPrefix(got, "usage: easyssl-agent x [<arg>]\nDoes x.\n\nFlags:\n") || !strings.Contains(got, "-yes") {
 		t.Errorf("help with a flag = %q, want the usage, the summary, then the flags under their heading", got)
+	}
+}
+
+// The `update` of a released Agent finishes by running this build's `plugin
+// update --yes`, with the update lock's variable set. The old names are gone
+// for everyone else.
+func TestOnlyAnOlderUpdateReachesPluginUpdate(t *testing.T) {
+	old := []string{"plugin", "update", "--yes"}
+	if got := strings.Join(calledByOlderUpdate(old, true), " "); got != "plugins update --yes" {
+		t.Errorf("from an older update: %q", got)
+	}
+	if got := strings.Join(calledByOlderUpdate(old, false), " "); got != "plugin update --yes" {
+		t.Errorf("typed: %q, want it left unknown", got)
+	}
+	if got := calledByOlderUpdate([]string{"plugin", "install", "nginx"}, true); got[0] != "plugin" {
+		t.Errorf("another old command was accepted: %q", got)
+	}
+}
+
+// Each group answers a request for its help, needing no root, instead of
+// calling the flag an unknown command.
+func TestGroupsAnswerHelp(t *testing.T) {
+	for _, group := range [][]string{{"plugins"}, {"encryption-passwords"}, {"config"}, {"config", "completion"}} {
+		args := append(group, "--help")
+		if err := rootPreflight(args, 1000); err != nil {
+			t.Errorf("%v refused: %v", args, err)
+		}
+	}
+	ctx, help := context.Background(), []string{"--help"}
+	for name, err := range map[string]error{
+		"plugins":              cmdPlugins(ctx, help),
+		"encryption-passwords": cmdEncryptionPassword(ctx, help),
+		"config":               cmdConfig(help),
+		"config completion":    cmdConfig([]string{"completion", "--help"}),
+	} {
+		if err != nil {
+			t.Errorf("%s --help = %v", name, err)
+		}
 	}
 }

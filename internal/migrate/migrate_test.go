@@ -793,7 +793,7 @@ func TestAPluginTooOldToRelocateIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out := r.out.String(); !strings.Contains(out, "The nginx Plugin was built against contract 0.1.0, older than 0.2.0") ||
-		!strings.Contains(out, "`easyssl-agent plugin install nginx`") {
+		!strings.Contains(out, "`easyssl-agent plugins install nginx`") {
 		t.Fatalf("output:\n%s", out)
 	}
 }
