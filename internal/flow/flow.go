@@ -241,10 +241,7 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 		}
 	}
 
-	if opts.AutoUpdate == nil {
-		opts.AutoUpdate = &cfg.AutoUpdate
-	} else if *opts.AutoUpdate != cfg.AutoUpdate {
-		cfg.AutoUpdate = *opts.AutoUpdate
+	if keepAutoUpdate(&opts, &cfg) {
 		changingHost()
 		if err := identity.SaveConfig(cfg); err != nil {
 			return msg.Err.T("reinstall.save_auto_update", "saving the configuration: {err}", "err", err)
@@ -376,6 +373,20 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	}
 	return awaitAuthorization(ctx, api, name, resp.AgentToken, resp.NextPollSeconds,
 		resp.MarketplaceURL)
+}
+
+// keepAutoUpdate settles automatic updates on a host already registered, which
+// is not asked again: the flag when it was given, else what the host has. Both
+// opts and cfg end with the answer, opts because a host whose token is refused
+// registers again with it. It reports whether cfg changed.
+func keepAutoUpdate(opts *Options, cfg *identity.Config) (changed bool) {
+	saved := cfg.AutoUpdate
+	if opts.AutoUpdate != nil {
+		cfg.AutoUpdate = *opts.AutoUpdate
+	}
+	settled := cfg.AutoUpdate
+	opts.AutoUpdate = &settled
+	return settled != saved
 }
 
 // settleAutoUpdate decides whether this host updates its Agent and Plugins

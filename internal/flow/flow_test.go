@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-contract/l10n"
@@ -132,6 +133,37 @@ func TestSettleAutoUpdate(t *testing.T) {
 	term, out := fakeTerminal("y")
 	if settleAutoUpdate(term, &off) || out.Len() > 0 {
 		t.Fatal("--auto-update=false did not decide on its own")
+	}
+}
+
+// Re-running the installer, which is how an older Agent is updated, neither asks
+// again nor turns automatic updates on where they were off, also when the
+// token is refused and the host registers again.
+func TestReinstallKeepsAutoUpdate(t *testing.T) {
+	on, off := true, false
+	for _, c := range []struct {
+		name          string
+		saved         bool
+		flag          *bool
+		want, changed bool
+	}{
+		{"on stays on", true, nil, true, false},
+		{"off stays off", false, nil, false, false},
+		{"the flag turns it on", false, &on, true, true},
+		{"the flag turns it off", true, &off, false, true},
+		{"the flag repeats it", true, &on, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opts, cfg := Options{AutoUpdate: c.flag}, identity.Config{AutoUpdate: c.saved}
+			if changed := keepAutoUpdate(&opts, &cfg); changed != c.changed || cfg.AutoUpdate != c.want {
+				t.Fatalf("changed = %v and saved = %v, want %v and %v", changed, cfg.AutoUpdate, c.changed, c.want)
+			}
+			// The answer at the prompt would be the opposite, were it asked.
+			term, out := fakeTerminal(map[bool]string{true: "n", false: "y"}[c.want])
+			if got := settleAutoUpdate(term, opts.AutoUpdate); got != c.want || out.Len() > 0 {
+				t.Fatalf("registering again gives %v after printing %q, want %v unasked", got, out.String(), c.want)
+			}
+		})
 	}
 }
 
