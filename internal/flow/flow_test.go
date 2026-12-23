@@ -109,6 +109,32 @@ func TestConfirmName(t *testing.T) {
 	})
 }
 
+// On unless someone says no: at the prompt by default, and with nobody to ask.
+func TestSettleAutoUpdate(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		want         bool
+	}{
+		{"Enter is yes", "", true}, {"yes", "Y", true}, {"no", "n", false}, {"No", "No", false},
+		{"anything else is asked again", "maybe\nn", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			term, _ := fakeTerminal(c.answer)
+			if got := settleAutoUpdate(term, nil); got != c.want {
+				t.Fatalf("settleAutoUpdate = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if !settleAutoUpdate(nil, nil) {
+		t.Fatal("an install that cannot ask left it off")
+	}
+	off := false
+	term, out := fakeTerminal("y")
+	if settleAutoUpdate(term, &off) || out.Len() > 0 {
+		t.Fatal("--auto-update=false did not decide on its own")
+	}
+}
+
 func TestLanguageStep(t *testing.T) {
 	t.Setenv(msg.EnvVar, "")
 	t.Setenv("LC_ALL", "C")

@@ -15,7 +15,7 @@ import (
 // or to a group's is added here; TestCommandTreeMatchesTheCommands holds it to
 // commandFlags.
 var commandTree = map[string][]string{
-	"":                    {"register", "run", "status", "update", "uninstall", "migrate", "plugin", "encryption-password", "completion", "language", "version", "help"},
+	"":                    {"register", "run", "status", "update", "auto-update", "uninstall", "migrate", "plugin", "encryption-password", "completion", "language", "version", "help"},
 	"plugin":              {"catalog", "install", "list", "update"},
 	"encryption-password": {"generate", "add", "show", "list", "remove"},
 	"completion":          {"install", "remove", "bash", "zsh", "fish"},

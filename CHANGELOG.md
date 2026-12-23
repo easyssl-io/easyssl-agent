@@ -14,6 +14,14 @@ replacing any of them, then replaces them together and puts all the previous
 builds back if the new Agent does not stay up. A Plugin that could not be
 updated no longer leaves a new Agent that refuses it.
 
+A host can update its Agent and Plugins by itself every night. The installer
+asks, with yes as the default, and turns it on when there is no terminal to ask
+on; `--auto-update=false` leaves it off, and `easyssl-agent auto-update on` or
+`off` changes it later. A host already registered keeps it off until then.
+Builds that were rolled back are not tried again until the Server offers
+others. `status` and the inventory say whether it is on and how the last update
+ended.
+
 ## 0.2.15
 
 Built against `easyssl-contract` 0.2.8. When a `deploy` or `relocate` is

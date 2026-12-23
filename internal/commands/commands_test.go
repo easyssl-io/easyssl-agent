@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/easyssl-io/easyssl-contract/wire"
 )
@@ -62,5 +63,45 @@ func TestShutdownLeavesTheCommandOutstanding(t *testing.T) {
 	NewRunner(srv, "tok", slog.New(slog.NewTextHandler(io.Discard, nil)), handlers).Reconcile(ctx)
 	if got, ok := srv.acks["cmd-1"]; ok {
 		t.Fatalf("acked %q during shutdown, want no ack", got)
+	}
+}
+
+// Hold waits for the command running and leaves later ones outstanding until
+// it is released, without making Reconcile wait.
+func TestHoldLeavesCommandsOutstanding(t *testing.T) {
+	srv := &fakeServer{cmds: []wire.Command{{ID: "cmd-1", Type: wire.CommandDeploy}}, acks: map[string]string{}}
+	started, finish := make(chan struct{}), make(chan struct{})
+	first := true
+	handlers := map[string]Handler{wire.CommandDeploy: func(context.Context, wire.Command) error {
+		if first {
+			first = false
+			close(started)
+			<-finish
+		}
+		return nil
+	}}
+	r := NewRunner(srv, "tok", slog.New(slog.NewTextHandler(io.Discard, nil)), handlers)
+	done := make(chan struct{})
+	go func() { r.Reconcile(context.Background()); close(done) }()
+	<-started
+	held := make(chan func())
+	go func() { held <- r.Hold() }()
+	select {
+	case <-held:
+		t.Fatal("Hold returned while a command was running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(finish)
+	release := <-held
+	<-done
+	srv.acks = map[string]string{}
+	r.Reconcile(context.Background())
+	if len(srv.acks) != 0 {
+		t.Fatal("a command ran while held")
+	}
+	release()
+	r.Reconcile(context.Background())
+	if srv.acks["cmd-1"] != wire.CommandStatusAcked {
+		t.Fatal("the command did not run once released")
 	}
 }

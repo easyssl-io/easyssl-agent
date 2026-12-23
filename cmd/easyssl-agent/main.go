@@ -22,13 +22,16 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/easyssl-io/easyssl-contract/catalog"
 
+	"github.com/easyssl-io/easyssl-agent/internal/autoupdate"
 	"github.com/easyssl-io/easyssl-agent/internal/buildinfo"
 	"github.com/easyssl-io/easyssl-agent/internal/commands"
 	"github.com/easyssl-io/easyssl-agent/internal/completion"
@@ -84,6 +87,8 @@ func main() {
 		err = cmdEncryptionPassword(ctx, os.Args[2:])
 	case "language":
 		err = cmdLanguage(os.Args[2:])
+	case "auto-update":
+		err = cmdAutoUpdate(os.Args[2:])
 	case "update":
 		err = cmdUpdate(ctx, os.Args[2:])
 	case "version":
@@ -117,7 +122,7 @@ func usage() {
 }
 
 func usageText() string {
-	return msg.T("main.usage", "usage: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|encryption-password|completion|language|version> [flags]")
+	return msg.T("main.usage", "usage: easyssl-agent <register|run|status|update|auto-update|uninstall|migrate|plugin|encryption-password|completion|language|version> [flags]")
 }
 
 // commandLanguage is the language this run speaks: EASYSSL_LANG when it names a
@@ -200,13 +205,14 @@ func helpRequested(cmd string, args []string) bool {
 // commandFlags is each root-only command's flag definitions, the ones it
 // parses its arguments with. A command added to rootCommand is added here.
 var commandFlags = map[string]func() *flag.FlagSet{
-	"register":                     func() *flag.FlagSet { fs, _, _, _, _, _, _ := registerFlags(); return fs },
+	"register":                     func() *flag.FlagSet { fs, _, _, _, _, _, _, _ := registerFlags(); return fs },
 	"uninstall":                    func() *flag.FlagSet { fs, _ := uninstallFlags(); return fs },
 	"migrate":                      migrateFlags,
 	"language":                     languageFlags,
 	"run":                          runFlags,
 	"status":                       statusFlags,
-	"update":                       func() *flag.FlagSet { fs, _, _, _ := updateFlags(); return fs },
+	"update":                       func() *flag.FlagSet { fs, _, _, _, _ := updateFlags(); return fs },
+	"auto-update":                  autoUpdateFlags,
 	"plugin catalog":               pluginCatalogFlags,
 	"plugin install":               func() *flag.FlagSet { fs, _ := pluginInstallFlags(); return fs },
 	"plugin list":                  pluginListFlags,
@@ -228,7 +234,7 @@ func rootCommand(args []string) string {
 		return ""
 	}
 	switch args[0] {
-	case "register", "run", "status", "update", "uninstall", "migrate", "language":
+	case "register", "run", "status", "update", "auto-update", "uninstall", "migrate", "language":
 		return args[0]
 	case "plugin":
 		if len(args) < 2 {
@@ -263,7 +269,7 @@ func rootOnlyError(cmd string) error {
 }
 
 func cmdRegister(ctx context.Context, args []string) error {
-	fs, server, key, reactivation, name, lang, withCompletion := registerFlags()
+	fs, server, key, reactivation, name, lang, withCompletion, autoUpdate := registerFlags()
 	// A refusal here wrote nothing, so it exits with the status that tells the
 	// install script to put back the build it replaced.
 	fs.Init("register", flag.ContinueOnError)
@@ -279,7 +285,7 @@ func cmdRegister(ctx context.Context, args []string) error {
 	// Ctrl+C at a prompt is a refusal too, while nothing has been written.
 	termio.SetInterruptStatus(flow.InterruptStatus(exitUnchanged))
 	defer termio.SetInterruptStatus(nil)
-	if err := flow.Register(ctx, flow.Options{ServerURL: *server, RegistrationKey: *key, ReactivationToken: *reactivation, Name: *name, Language: *lang}); err != nil {
+	if err := flow.Register(ctx, flow.Options{ServerURL: *server, RegistrationKey: *key, ReactivationToken: *reactivation, Name: *name, Language: *lang, AutoUpdate: autoUpdate.value}); err != nil {
 		return err
 	}
 	if *withCompletion {
@@ -416,6 +422,8 @@ func cmdRun(ctx context.Context, args []string) error {
 	// error level the first time and rarely after that: the condition does not
 	// change on its own, and a line a minute would bury the journal.
 	removedSince := time.Time{}
+	var tokenRefused atomic.Bool
+	go runAutoUpdates(ctx, runner, &tokenRefused, logger)
 	// The same for a Server that refuses this Agent's contract version: nothing
 	// on the host changes that but updating the Agent.
 	refusedSince := time.Time{}
@@ -436,6 +444,9 @@ func cmdRun(ctx context.Context, args []string) error {
 			fingerprint = ""
 		}
 		resp, err := api.Checkin(ctx, token, flow.CheckinBody(fingerprint))
+		if err == nil || isUnknownToken(err) {
+			tokenRefused.Store(err != nil)
+		}
 		if err == nil && !refusedSince.IsZero() {
 			logger.Info("the Server accepts this Agent's contract version again; resuming work")
 			sdnotify.Status("Checking in.")
@@ -465,11 +476,11 @@ func cmdRun(ctx context.Context, args []string) error {
 				if resp.OrganizationID != "" {
 					cfg.OrganizationID = resp.OrganizationID
 				}
-				// The language may have been changed on the host since this
-				// service read the configuration, and writing the copy held
-				// here would undo that.
+				// The language or automatic updates may have been changed on the
+				// host since this service read the configuration, and writing the
+				// copy held here would undo that.
 				if current, err := identity.LoadConfig(); err == nil {
-					cfg.Language = current.Language
+					cfg.Language, cfg.AutoUpdate = current.Language, current.AutoUpdate
 				}
 				if err := identity.SaveConfig(cfg); err != nil {
 					logger.Warn("could not record the Organization name", "err", err)
@@ -692,6 +703,14 @@ func cmdStatus(args []string) error {
 		line(msg.T("status.label.token", "token"), msg.T("status.token.missing", "missing, so this Agent cannot authenticate"))
 	}
 	line(msg.T("status.label.state", "state"), stateDetail)
+	updates := msg.T("status.auto_update.off", "off (sudo easyssl-agent auto-update on)")
+	if cfg.AutoUpdate {
+		updates = msg.T("status.auto_update.on", "on, every night")
+	}
+	line(msg.T("status.label.auto_update", "auto-update"), updates)
+	if record, ok := autoupdate.Load(); ok {
+		line(msg.T("status.label.last_update", "last update"), describeRun(record.Last))
+	}
 	return nil
 }
 
@@ -974,7 +993,7 @@ func pluginListLine(p wire.PluginInventory) string {
 
 // registerFlags is `register`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
-func registerFlags() (fs *flag.FlagSet, server *string, key *string, reactivation *string, name *string, lang *string, withCompletion *bool) {
+func registerFlags() (fs *flag.FlagSet, server *string, key *string, reactivation *string, name *string, lang *string, withCompletion *bool, autoUpdate *optionalBool) {
 	fs = newFlagSet("register",
 		msg.T("help.register.usage", "usage: easyssl-agent register --server <url> [flags]"),
 		msg.T("help.register.summary", "Registers this host's Agent with an easySSL Server, or resumes a deactivated one, and installs its service."))
@@ -987,8 +1006,31 @@ func registerFlags() (fs *flag.FlagSet, server *string, key *string, reactivatio
 	// the web console gives carries it, and the flag is what skips the step.
 	withCompletion = fs.Bool("completion", true, msg.T("register.flag.completion", "install tab completion of easyssl-agent for the shells whose completion is present on this host; --completion=false leaves it out, and \"easyssl-agent completion install\" adds it later"))
 	lang = fs.String("lang", "", msg.T("register.flag.lang", "language of this Agent's commands, set without asking: {supported} (otherwise asked, defaulting to $EASYSSL_LANG, then the language already saved on this host, then the locale's)", "supported", msg.SupportedList()))
+	autoUpdate = &optionalBool{}
+	fs.Var(autoUpdate, "auto-update", msg.T("register.flag.auto_update", "update this Agent and its Plugins every night, set without asking; --auto-update=false leaves it off (otherwise asked, and on when there is no terminal; an Agent already registered keeps what it has)"))
 	return
 }
+
+// optionalBool is a boolean flag that tells one not given from one given as
+// false.
+type optionalBool struct{ value *bool }
+
+func (o *optionalBool) String() string {
+	if o == nil || o.value == nil {
+		return ""
+	}
+	return strconv.FormatBool(*o.value)
+}
+
+func (o *optionalBool) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err == nil {
+		o.value = &v
+	}
+	return err
+}
+
+func (o *optionalBool) IsBoolFlag() bool { return true }
 
 // uninstallFlags is `uninstall`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).

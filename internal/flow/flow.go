@@ -59,6 +59,7 @@ type Options struct {
 	ReactivationToken string // from --reactivation-token or EASYSSL_REACTIVATION_TOKEN; wins over the key
 	Name              string // from --agent-name or EASYSSL_AGENT_NAME; else the hostname, editable at the prompt
 	Language          string // from --lang, which decides without asking; else the language step's answer
+	AutoUpdate        *bool  // from --auto-update, which decides without asking; nil asks, or keeps what a registered host has
 }
 
 // reactivationPrefix is how a reactivation token is told from a registration
@@ -240,6 +241,17 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 		}
 	}
 
+	if opts.AutoUpdate == nil {
+		opts.AutoUpdate = &cfg.AutoUpdate
+	} else if *opts.AutoUpdate != cfg.AutoUpdate {
+		cfg.AutoUpdate = *opts.AutoUpdate
+		changingHost()
+		if err := identity.SaveConfig(cfg); err != nil {
+			return msg.Err.T("reinstall.save_auto_update", "saving the configuration: {err}", "err", err)
+		}
+		fmt.Println(autoUpdateLine(cfg.AutoUpdate))
+	}
+
 	fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
 		"server", cfg.ServerURL, "organization", cfg.Organization()))
 
@@ -319,6 +331,8 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		}
 	}
 
+	autoUpdate := settleAutoUpdate(t, opts.AutoUpdate)
+
 	api, err := serverapi.New(opts.ServerURL)
 	if err != nil {
 		return err
@@ -333,6 +347,7 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		OrganizationName: resp.OrganizationName,
 		OrganizationID:   resp.OrganizationID,
 		Language:         msg.Language(),
+		AutoUpdate:       autoUpdate,
 	}
 	changingHost()
 	if err := identity.SaveConfig(cfg); err != nil {
@@ -342,6 +357,7 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		return msg.Err.T("register.save_token", "saving the token: {err}", "err", err)
 	}
 	fmt.Println(msg.T("register.token_stored", "✓ Agent token stored in {path}", "path", identity.TokenPath()))
+	fmt.Println(autoUpdateLine(autoUpdate))
 
 	if err := service.Install(); err != nil {
 		return msg.Err.T("register.install_service", "installing the service: {err}", "err", err)
@@ -360,6 +376,35 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	}
 	return awaitAuthorization(ctx, api, name, resp.AgentToken, resp.NextPollSeconds,
 		resp.MarketplaceURL)
+}
+
+// settleAutoUpdate decides whether this host updates its Agent and Plugins
+// every night: the flag, else the answer, whose default is yes, else yes when
+// there is nobody to ask. An Agent nobody updates ends up refused by a Server
+// that moved on, which is why that is the default.
+func settleAutoUpdate(t *terminal, flag *bool) bool {
+	if flag != nil {
+		return *flag
+	}
+	if t == nil {
+		return true
+	}
+	for {
+		answer, ok := t.ask(msg.T("register.auto_update.prompt", "Update this Agent and its Plugins automatically? [Y/n]: "))
+		if !ok || answer == "" || msg.Yes(answer) {
+			return true
+		}
+		if msg.No(answer) {
+			return false
+		}
+	}
+}
+
+func autoUpdateLine(on bool) string {
+	if on {
+		return msg.T("register.auto_update.on", "✓ Automatic updates  on, every night (turn off: sudo easyssl-agent auto-update off)")
+	}
+	return msg.T("register.auto_update.off", "✓ Automatic updates  off (turn on: sudo easyssl-agent auto-update on)")
 }
 
 // offerRequiredPlugins installs, after confirmation, the Plugins the resumed

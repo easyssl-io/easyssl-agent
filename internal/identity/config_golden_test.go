@@ -13,7 +13,7 @@ import (
 func TestConfigFiles(t *testing.T) {
 	contracttest.Messages(t, "testdata", map[string]any{
 		"config": Config{
-			ServerURL: "https://console.easyssl.io", OrganizationName: "Northwind", OrganizationID: "org-northwindaaaaaa", Language: "es",
+			ServerURL: "https://console.easyssl.io", OrganizationName: "Northwind", OrganizationID: "org-northwindaaaaaa", Language: "es", AutoUpdate: true,
 		},
 		"config-minimal": Config{ServerURL: "https://console.easyssl.io"},
 	})
