@@ -40,10 +40,15 @@ type Config struct {
 	OrganizationName string `json:"organizationName,omitempty"`
 	OrganizationID   string `json:"organizationId,omitempty"`
 	// Language is the base code of the language this host's commands speak, chosen
-	// in the installer's language step or with `easyssl-agent language`. Only the
+	// in the installer's language step or with `easyssl-agent config language`. Only the
 	// host holds it: the Server is never told. When absent it reads as the
 	// operating system locale's language, else English (msg.Resolve).
 	Language string `json:"language,omitempty"`
+	// AutoUpdate has this host update its Agent and Plugins every night, chosen
+	// in the installer or with `easyssl-agent config auto-update`. Only the host changes
+	// it. Absent reads as off, so an Agent installed before the installer asked
+	// stays as it was.
+	AutoUpdate bool `json:"autoUpdate,omitempty"`
 }
 
 // Organization names the Organization for a message, in whatever detail the
@@ -70,9 +75,12 @@ func TokenPath() string  { return filepath.Join(StateDir, "agent.token") }
 // out its whole watch.
 func CheckedInPath() string { return filepath.Join(StateDir, "checked-in") }
 
-// UpdateLockPath is the lock `update` and `plugin update` hold while they
+// UpdateLockPath is the lock `update` and `plugins update` hold while they
 // change the installed builds (selfupdate.Lock).
 func UpdateLockPath() string { return filepath.Join(StateDir, "update.lock") }
+
+// UpdateRecordPath holds how the last update ended (package autoupdate).
+func UpdateRecordPath() string { return filepath.Join(StateDir, "update.json") }
 
 // MarkCheckedIn records that this build's service had a check-in accepted.
 func MarkCheckedIn(version string) error { return markCheckedIn(CheckedInPath(), version) }
@@ -135,7 +143,7 @@ func SaveToken(token string) error {
 // Uninstalling is too ordinary a command to destroy that, so the keys are left
 // behind and the caller says so.
 func RemoveAll() error {
-	for _, path := range []string{ConfigPath(), TokenPath(), CheckedInPath(), UpdateLockPath()} {
+	for _, path := range []string{ConfigPath(), TokenPath(), CheckedInPath(), UpdateLockPath(), UpdateRecordPath()} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

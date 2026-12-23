@@ -59,6 +59,7 @@ type Options struct {
 	ReactivationToken string // from --reactivation-token or EASYSSL_REACTIVATION_TOKEN; wins over the key
 	Name              string // from --agent-name or EASYSSL_AGENT_NAME; else the hostname, editable at the prompt
 	Language          string // from --lang, which decides without asking; else the language step's answer
+	AutoUpdate        *bool  // from --auto-update, which decides without asking; nil asks, or keeps what a registered host has
 }
 
 // reactivationPrefix is how a reactivation token is told from a registration
@@ -92,6 +93,18 @@ func RefusedUnchanged(err error) error { return unchangedError{err} }
 var hostChanged bool
 
 func changingHost() { hostChanged = true }
+
+// InterruptStatus is the status Ctrl+C at a prompt ends a registration with:
+// unchanged until it first writes to this host, then 0, which ends it by
+// SIGINT. For termio.SetInterruptStatus.
+func InterruptStatus(unchanged int) func() int {
+	return func() int {
+		if hostChanged {
+			return 0
+		}
+		return unchanged
+	}
+}
 
 // markUnchanged wraps a registration's error as unchangedError when nothing
 // was written to the host before it.
@@ -228,6 +241,14 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 		}
 	}
 
+	if keepAutoUpdate(&opts, &cfg) {
+		changingHost()
+		if err := identity.SaveConfig(cfg); err != nil {
+			return msg.Err.T("reinstall.save_auto_update", "saving the configuration: {err}", "err", err)
+		}
+		fmt.Println(autoUpdateLine(cfg.AutoUpdate))
+	}
+
 	fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
 		"server", cfg.ServerURL, "organization", cfg.Organization()))
 
@@ -307,6 +328,8 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		}
 	}
 
+	autoUpdate := settleAutoUpdate(t, opts.AutoUpdate)
+
 	api, err := serverapi.New(opts.ServerURL)
 	if err != nil {
 		return err
@@ -321,6 +344,7 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		OrganizationName: resp.OrganizationName,
 		OrganizationID:   resp.OrganizationID,
 		Language:         msg.Language(),
+		AutoUpdate:       autoUpdate,
 	}
 	changingHost()
 	if err := identity.SaveConfig(cfg); err != nil {
@@ -330,6 +354,7 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		return msg.Err.T("register.save_token", "saving the token: {err}", "err", err)
 	}
 	fmt.Println(msg.T("register.token_stored", "✓ Agent token stored in {path}", "path", identity.TokenPath()))
+	fmt.Println(autoUpdateLine(autoUpdate))
 
 	if err := service.Install(); err != nil {
 		return msg.Err.T("register.install_service", "installing the service: {err}", "err", err)
@@ -348,6 +373,49 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	}
 	return awaitAuthorization(ctx, api, name, resp.AgentToken, resp.NextPollSeconds,
 		resp.MarketplaceURL)
+}
+
+// keepAutoUpdate settles automatic updates on a host already registered, which
+// is not asked again: the flag when it was given, else what the host has. Both
+// opts and cfg end with the answer, opts because a host whose token is refused
+// registers again with it. It reports whether cfg changed.
+func keepAutoUpdate(opts *Options, cfg *identity.Config) (changed bool) {
+	saved := cfg.AutoUpdate
+	if opts.AutoUpdate != nil {
+		cfg.AutoUpdate = *opts.AutoUpdate
+	}
+	settled := cfg.AutoUpdate
+	opts.AutoUpdate = &settled
+	return settled != saved
+}
+
+// settleAutoUpdate decides whether this host updates its Agent and Plugins
+// every night: the flag, else the answer, whose default is yes, else yes when
+// there is nobody to ask. An Agent nobody updates ends up refused by a Server
+// that moved on, which is why that is the default.
+func settleAutoUpdate(t *terminal, flag *bool) bool {
+	if flag != nil {
+		return *flag
+	}
+	if t == nil {
+		return true
+	}
+	for {
+		answer, ok := t.ask(msg.T("register.auto_update.prompt", "Update this Agent and its Plugins automatically? [Y/n]: "))
+		if !ok || answer == "" || msg.Yes(answer) {
+			return true
+		}
+		if msg.No(answer) {
+			return false
+		}
+	}
+}
+
+func autoUpdateLine(on bool) string {
+	if on {
+		return msg.T("register.auto_update.on", "✓ Automatic updates  on, every night (turn off: sudo easyssl-agent config auto-update off)")
+	}
+	return msg.T("register.auto_update.off", "✓ Automatic updates  off (turn on: sudo easyssl-agent config auto-update on)")
 }
 
 // offerRequiredPlugins installs, after confirmation, the Plugins the resumed
@@ -380,11 +448,11 @@ func offerRequiredPlugins(ctx context.Context, t *terminal, api *serverapi.Clien
 	// guess about a window this program cannot see.
 	fmt.Println(msg.T("register.plugins.consequence", "A Deployment to those Targets fails until each is installed. A Plugin runs with this Agent's privileges, which is root: installing authorizes code execution at that level on this host."))
 	if t == nil {
-		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo easyssl-agent plugin install {plugins}", "plugins", strings.Join(missing, " ")))
+		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo easyssl-agent plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
 	if !msg.Yes(t.prompt(msg.T("register.plugins.confirm", "Install them now? [y/N]: "))) {
-		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo easyssl-agent plugin install {plugins}", "plugins", strings.Join(missing, " ")))
+		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo easyssl-agent plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
 	installed := 0
@@ -482,7 +550,7 @@ func noPluginHint(list func() ([]pluginmgr.Installed, error), getenv func(string
 	if installed, err := list(); err != nil || len(installed) > 0 {
 		return ""
 	}
-	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo easyssl-agent plugin catalog\n  install one: sudo easyssl-agent plugin install <name>")
+	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo easyssl-agent plugins catalog\n  install one: sudo easyssl-agent plugins install <name>")
 }
 
 // rememberOrganization records a name learned after the config was written,
@@ -536,6 +604,10 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	} else {
 		fmt.Println(msg.T("uninstall.registered", "The easySSL Agent on this host is registered with {server} in {organization}.",
 			"server", cfg.ServerURL, "organization", cfg.Organization()))
+	}
+
+	if installed {
+		warnCertificates(ctx, os.Stdout, cfg, token)
 	}
 
 	t := openTerminal()
@@ -594,6 +666,55 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	offerPluginRemoval(t)
 	offerKeyRemoval(t)
 	return nil
+}
+
+// namedCertificates is how many Certificates a list names before the rest
+// become a count.
+const namedCertificates = 3
+
+// warnCertificates says what uninstalling reaches, before it is confirmed: the
+// Certificates deployed through this Agent, and the ones nothing else would
+// renew or tell about. When the Server cannot say, it says that instead, since
+// silence would read as "none". An Agent the Server no longer accepts, or has
+// not authorized yet, has nothing to lose.
+func warnCertificates(ctx context.Context, w io.Writer, cfg identity.Config, token string) {
+	certificates, err := func() (wire.AgentCertificates, error) {
+		api, err := serverapi.New(cfg.ServerURL)
+		if err != nil {
+			return wire.AgentCertificates{}, err
+		}
+		return api.OwnCertificates(ctx, token)
+	}()
+	if err != nil {
+		if apiErr, ok := errors.AsType[*serverapi.APIError](err); ok && (apiErr.Code == wire.CodeUnknownToken || apiErr.Code == wire.CodeAgentNotActive) {
+			return
+		}
+		fmt.Fprintln(w, msg.T("uninstall.certificates.unknown", "! Which Certificates depend on this Agent is unknown: {err}", "err", err))
+		return
+	}
+	deployed, pausing := certificates.Deployed, certificates.Pausing
+	if len(deployed) > 0 {
+		fmt.Fprintln(w, msg.N("uninstall.certificates.deployed", len(deployed),
+			"! 1 Certificate is deployed through this Agent.",
+			"! {n} Certificates are deployed through this Agent."))
+	}
+	if len(pausing) == 0 {
+		printCertificates(w, deployed)
+		return
+	}
+	fmt.Fprintln(w, msg.N("uninstall.certificates.pausing", len(pausing),
+		"! 1 Certificate will stop renewing and sending notifications, because no other active Agent is linked to it:",
+		"! {n} Certificates will stop renewing and sending notifications, because no other active Agent is linked to them:"))
+	printCertificates(w, pausing)
+}
+
+func printCertificates(w io.Writer, certificates []wire.CertificateName) {
+	for _, c := range certificates[:min(len(certificates), namedCertificates)] {
+		fmt.Fprintf(w, "    %s (%s)\n", c.PrimaryName, c.ID)
+	}
+	if rest := len(certificates) - namedCertificates; rest > 0 {
+		fmt.Fprintln(w, msg.T("uninstall.certificates.more", "    and {rest} more", "rest", rest))
+	}
 }
 
 // deactivateOnServer tells the Server this token is done with. Every outcome is

@@ -14,6 +14,7 @@ package msg
 
 import (
 	"embed"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -140,16 +141,17 @@ func in(lang string, args []any) []any {
 // own affirmative, and always `y` and `yes`, so a habit from English never
 // reads as a refusal. Anything else, an empty answer included, is a no.
 func Yes(answer string) bool {
-	answer = strings.ToLower(strings.TrimSpace(answer))
-	if answer == "y" || answer == "yes" {
-		return true
-	}
 	// The words are a message so that a language brings its own with its
 	// catalog: space-separated, lowercase.
-	for _, word := range strings.Fields(T("prompt.affirmative", "y yes")) {
-		if answer == word {
-			return true
-		}
-	}
-	return false
+	return oneOf(answer, "y yes", T("prompt.affirmative", "y yes"))
+}
+
+// No reads an answer to a question whose empty answer is yes, by the same
+// rule.
+func No(answer string) bool {
+	return oneOf(answer, "n no", T("prompt.negative", "n no"))
+}
+
+func oneOf(answer string, words ...string) bool {
+	return slices.Contains(strings.Fields(strings.Join(words, " ")), strings.ToLower(strings.TrimSpace(answer)))
 }

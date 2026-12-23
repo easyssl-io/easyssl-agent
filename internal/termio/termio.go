@@ -4,6 +4,7 @@ package termio
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,10 +37,28 @@ func ReadLine(r *bufio.Reader) (string, error) {
 	}
 }
 
+// interruptStatus is what SetInterruptStatus set.
+var interruptStatus func() int
+
+// SetInterruptStatus makes Ctrl+C at a prompt end the process with the status
+// f returns, whenever that status is not 0, instead of by SIGINT. `register`
+// uses it so that Ctrl+C before it has written anything to the host reports
+// the same status as any other failure that changed nothing, the one the
+// install script answers by putting back the build it replaced. nil restores
+// the default.
+func SetInterruptStatus(f func() int) { interruptStatus = f }
+
 // dieOfInterrupt ends the process by SIGINT itself, so its parent (the
 // installer, a shell) sees it killed by the signal, exit status 130, rather
-// than an exit the program chose.
+// than an exit the program chose; or with the status SetInterruptStatus
+// asks for.
 func dieOfInterrupt() {
+	if f := interruptStatus; f != nil {
+		if code := f(); code != 0 {
+			fmt.Fprintln(os.Stderr) // the prompt's line is still open
+			os.Exit(code)
+		}
+	}
 	signal.Reset(os.Interrupt)
 	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
 	select {}

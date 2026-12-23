@@ -174,7 +174,7 @@ func run(ctx context.Context, plugins Plugins, work wire.DeploymentWork, logger 
 		// cannot know that either.
 		return failed("", msg.Text("deploy.plugin_unusable",
 			"the {plugin} Plugin on this host cannot be used: {err}\n"+
-				"Reinstall it there and deploy again:\n    easyssl-agent plugin install {plugin}",
+				"Reinstall it there and deploy again:\n    easyssl-agent plugins install {plugin}",
 			"plugin", work.PluginID, "err", err))
 	case err != nil:
 		return failed("", msg.Text("deploy.plugin_record_unreadable",
@@ -184,7 +184,7 @@ func run(ctx context.Context, plugins Plugins, work wire.DeploymentWork, logger 
 		// the fix is to install it and the Server cannot know that.
 		return failed("", msg.Text("deploy.plugin_not_installed",
 			"the {plugin} Plugin is not installed on this host, so nothing could install this Certificate.\n"+
-				"Install it there and deploy again:\n    easyssl-agent plugin install {plugin}",
+				"Install it there and deploy again:\n    easyssl-agent plugins install {plugin}",
 			"plugin", work.PluginID))
 	}
 
@@ -196,7 +196,7 @@ func run(ctx context.Context, plugins Plugins, work wire.DeploymentWork, logger 
 		return failed(installed.Version, msg.Text("deploy.plugin_not_runnable",
 			"the {plugin} Plugin is recorded on this host but cannot be run ({err}), "+
 				"so nothing could install this Certificate.\n"+
-				"Install it there again and deploy again:\n    easyssl-agent plugin install {plugin}",
+				"Install it there again and deploy again:\n    easyssl-agent plugins install {plugin}",
 			"plugin", work.PluginID, "err", err))
 	}
 

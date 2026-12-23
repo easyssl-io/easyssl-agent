@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-contract/l10n"
@@ -107,6 +108,63 @@ func TestConfirmName(t *testing.T) {
 			t.Fatal("confirmName with no proposal and an empty answer = nil error, want one")
 		}
 	})
+}
+
+// On unless someone says no: at the prompt by default, and with nobody to ask.
+func TestSettleAutoUpdate(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		want         bool
+	}{
+		{"Enter is yes", "", true}, {"yes", "Y", true}, {"no", "n", false}, {"No", "No", false},
+		{"anything else is asked again", "maybe\nn", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			term, _ := fakeTerminal(c.answer)
+			if got := settleAutoUpdate(term, nil); got != c.want {
+				t.Fatalf("settleAutoUpdate = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if !settleAutoUpdate(nil, nil) {
+		t.Fatal("an install that cannot ask left it off")
+	}
+	off := false
+	term, out := fakeTerminal("y")
+	if settleAutoUpdate(term, &off) || out.Len() > 0 {
+		t.Fatal("--auto-update=false did not decide on its own")
+	}
+}
+
+// Re-running the installer, which is how an older Agent is updated, neither asks
+// again nor turns automatic updates on where they were off, also when the
+// token is refused and the host registers again.
+func TestReinstallKeepsAutoUpdate(t *testing.T) {
+	on, off := true, false
+	for _, c := range []struct {
+		name          string
+		saved         bool
+		flag          *bool
+		want, changed bool
+	}{
+		{"on stays on", true, nil, true, false},
+		{"off stays off", false, nil, false, false},
+		{"the flag turns it on", false, &on, true, true},
+		{"the flag turns it off", true, &off, false, true},
+		{"the flag repeats it", true, &on, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opts, cfg := Options{AutoUpdate: c.flag}, identity.Config{AutoUpdate: c.saved}
+			if changed := keepAutoUpdate(&opts, &cfg); changed != c.changed || cfg.AutoUpdate != c.want {
+				t.Fatalf("changed = %v and saved = %v, want %v and %v", changed, cfg.AutoUpdate, c.changed, c.want)
+			}
+			// The answer at the prompt would be the opposite, were it asked.
+			term, out := fakeTerminal(map[bool]string{true: "n", false: "y"}[c.want])
+			if got := settleAutoUpdate(term, opts.AutoUpdate); got != c.want || out.Len() > 0 {
+				t.Fatalf("registering again gives %v after printing %q, want %v unasked", got, out.String(), c.want)
+			}
+		})
+	}
 }
 
 func TestLanguageStep(t *testing.T) {
@@ -226,7 +284,7 @@ func TestNoPluginHint(t *testing.T) {
 		if (got != "") != c.want {
 			t.Errorf("%s: hint = %q", c.name, got)
 		}
-		if c.want && !strings.Contains(got, "sudo easyssl-agent plugin install <name>") {
+		if c.want && !strings.Contains(got, "sudo easyssl-agent plugins install <name>") {
 			t.Errorf("%s: the hint names no install command: %q", c.name, got)
 		}
 	}
@@ -249,6 +307,21 @@ func TestMarkUnchanged(t *testing.T) {
 	}
 	if !errors.Is(err, cause) || err.Error() != cause.Error() {
 		t.Errorf("the wrapped error is %q, not the cause", err)
+	}
+}
+
+// Ctrl+C at a prompt reads as unchanged until the registration first writes
+// to the host, so the install script puts the replaced build back only then.
+func TestInterruptStatus(t *testing.T) {
+	t.Cleanup(func() { hostChanged = false })
+	status := InterruptStatus(3)
+	hostChanged = false
+	if got := status(); got != 3 {
+		t.Errorf("before any write: %d, want 3", got)
+	}
+	changingHost()
+	if got := status(); got != 0 {
+		t.Errorf("after a write: %d, want 0 (end by SIGINT)", got)
 	}
 }
 

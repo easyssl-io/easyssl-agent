@@ -22,13 +22,16 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/easyssl-io/easyssl-contract/catalog"
 
+	"github.com/easyssl-io/easyssl-agent/internal/autoupdate"
 	"github.com/easyssl-io/easyssl-agent/internal/buildinfo"
 	"github.com/easyssl-io/easyssl-agent/internal/commands"
 	"github.com/easyssl-io/easyssl-agent/internal/completion"
@@ -43,6 +46,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-agent/internal/plugintrace"
 	"github.com/easyssl-io/easyssl-agent/internal/sdnotify"
+	"github.com/easyssl-io/easyssl-agent/internal/selfupdate"
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-agent/internal/service"
 	"github.com/easyssl-io/easyssl-agent/internal/sharing"
@@ -53,13 +57,20 @@ import (
 )
 
 func main() {
+	// First, since it runs on every Tab as whoever is logged in, and says
+	// nothing in any language.
+	if len(os.Args) > 1 && os.Args[1] == completion.Subcommand {
+		cmdComplete(os.Args[2:])
+		return
+	}
 	// Before anything is said, usage and refusals included.
 	msg.SetLanguage(commandLanguage())
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
 	}
-	if err := rootPreflight(os.Args[1:], os.Geteuid()); err != nil {
+	args := calledByOlderUpdate(os.Args[1:], os.Getenv(selfupdate.LockHeldEnv) != "")
+	if err := rootPreflight(args, os.Geteuid()); err != nil {
 		fmt.Fprintln(os.Stderr, "easyssl-agent: "+err.Error())
 		os.Exit(1)
 	}
@@ -67,34 +78,32 @@ func main() {
 	defer stop()
 
 	var err error
-	switch os.Args[1] {
+	switch args[0] {
 	case "register":
-		err = cmdRegister(ctx, os.Args[2:])
+		err = cmdRegister(ctx, args[1:])
 	case "run":
-		err = cmdRun(ctx, os.Args[2:])
+		err = cmdRun(ctx, args[1:])
 	case "status":
-		err = cmdStatus(os.Args[2:])
+		err = cmdStatus(args[1:])
 	case "uninstall":
-		err = cmdUninstall(ctx, os.Args[2:])
+		err = cmdUninstall(ctx, args[1:])
 	case "migrate":
-		err = cmdMigrate(ctx, os.Args[2:])
-	case "plugin":
-		err = cmdPlugin(ctx, os.Args[2:])
-	case "encryption-password":
-		err = cmdEncryptionPassword(ctx, os.Args[2:])
-	case "language":
-		err = cmdLanguage(os.Args[2:])
+		err = cmdMigrate(ctx, args[1:])
+	case "plugins":
+		err = cmdPlugins(ctx, args[1:])
+	case "encryption-passwords":
+		err = cmdEncryptionPassword(ctx, args[1:])
+	case "config":
+		err = cmdConfig(args[1:])
 	case "update":
-		err = cmdUpdate(ctx, os.Args[2:])
+		err = cmdUpdate(ctx, args[1:])
 	case "version":
-		err = cmdVersion(os.Args[2:])
-	case "completion":
-		err = cmdCompletion(os.Args[2:])
+		err = cmdVersion(args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return
 	default:
-		fmt.Fprintln(os.Stderr, "easyssl-agent: "+msg.T("main.unknown_command", "unknown command \"{command}\"", "command", os.Args[1]))
+		fmt.Fprintln(os.Stderr, "easyssl-agent: "+msg.T("main.unknown_command", "unknown command \"{command}\"", "command", args[0]))
 		usage()
 		os.Exit(2)
 	}
@@ -116,8 +125,73 @@ func usage() {
 	fmt.Fprintln(os.Stderr, usageText())
 }
 
+// usageText is the top-level help: each command with what it does, or, for a
+// group, its subcommands. `run` is left out, since it is what the service
+// runs: by hand it would start a second one beside it.
 func usageText() string {
-	return msg.T("main.usage", "usage: easyssl-agent <register|run|status|update|uninstall|migrate|plugin|encryption-password|completion|language|version> [flags]")
+	group := func(name string) string { return strings.Join(commandTree[name], ", ") }
+	lines := [][2]string{
+		{"register", msg.T("main.help.register", "Register this host's Agent with an easySSL Server")},
+		{"status", msg.T("main.help.status", "Show this host's Agent and what the Server says of it")},
+		{"update", msg.T("main.help.update", "Update the Agent and its Plugins")},
+		{"plugins", group("plugins")},
+		{"encryption-passwords", group("encryption-passwords")},
+		{"migrate", msg.T("main.help.migrate", "Move certificates out of certbot's directories")},
+		{"config", group("config")},
+		{"uninstall", msg.T("main.help.uninstall", "Take the Agent off this host")},
+		{"version", msg.T("main.help.version", "Print this build's version")},
+		{"help", msg.T("main.help.help", "Print this help; every command also takes --help")},
+	}
+	var b strings.Builder
+	b.WriteString(msg.T("main.usage", "usage: easyssl-agent <command> [flags]") + "\n")
+	for _, l := range lines {
+		fmt.Fprintf(&b, "\n  %-22s %s", l[0], l[1])
+	}
+	return b.String()
+}
+
+// calledByOlderUpdate is args with `plugin update` read as `plugins update`
+// when an Agent from 0.2.2 to 0.2.15 runs it: its `update` finishes by running
+// this build under the name it knew, with selfupdate.LockHeldEnv set
+// (lockHeld). Without that its update would leave the Plugins behind. Nobody
+// else reaches the old name.
+func calledByOlderUpdate(args []string, lockHeld bool) []string {
+	if lockHeld && len(args) >= 2 && args[0] == "plugin" && args[1] == "update" {
+		return append([]string{"plugins"}, args[1:]...)
+	}
+	return args
+}
+
+// groupHelp answers a group called with no subcommand, which is refused with
+// its usage, or asked for its help, which prints it.
+func groupHelp(usage string, args []string) (done bool, err error) {
+	if len(args) == 0 {
+		return true, errors.New(usage)
+	}
+	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		fmt.Fprintln(os.Stderr, usage)
+		return true, nil
+	}
+	return false, nil
+}
+
+// cmdConfig dispatches the settings of this host's Agent.
+func cmdConfig(args []string) error {
+	usage := msg.T("config.usage", "usage: easyssl-agent config <language|auto-update|completion>")
+	if done, err := groupHelp(usage, args); done {
+		return err
+	}
+	switch args[0] {
+	case "language":
+		return cmdLanguage(args[1:])
+	case "auto-update":
+		return cmdAutoUpdate(args[1:])
+	case "completion":
+		return cmdCompletion(args[1:])
+	default:
+		return msg.Err.T("config.unknown_command", "unknown config command \"{command}\" (want language, auto-update or completion)", "command", args[0])
+	}
 }
 
 // commandLanguage is the language this run speaks: EASYSSL_LANG when it names a
@@ -152,15 +226,26 @@ func writeHelp(fs *flag.FlagSet, usage, summary string) {
 	w := fs.Output()
 	fmt.Fprintln(w, usage)
 	fmt.Fprintln(w, summary)
-	flags := 0
-	fs.VisitAll(func(*flag.Flag) { flags++ })
+	shown, flags := flag.NewFlagSet(fs.Name(), flag.ContinueOnError), 0
+	shown.SetOutput(w)
+	fs.VisitAll(func(f *flag.Flag) {
+		if !hidden(f) {
+			shown.Var(f.Value, f.Name, f.Usage)
+			shown.Lookup(f.Name).DefValue = f.DefValue
+			flags++
+		}
+	})
 	if flags == 0 {
 		return
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, msg.T("main.flags_heading", "Flags:"))
-	fs.PrintDefaults()
+	shown.PrintDefaults()
 }
+
+// hidden reports whether a flag is left out of the help and the completion:
+// one defined with no usage, which only the service passes.
+func hidden(f *flag.Flag) bool { return f.Usage == "" }
 
 // rootPreflight refuses every operational command before it parses flags, reads
 // a path, or contacts the Server. All Agent state is under a root-only
@@ -200,24 +285,25 @@ func helpRequested(cmd string, args []string) bool {
 // commandFlags is each root-only command's flag definitions, the ones it
 // parses its arguments with. A command added to rootCommand is added here.
 var commandFlags = map[string]func() *flag.FlagSet{
-	"register":                     func() *flag.FlagSet { fs, _, _, _, _, _, _ := registerFlags(); return fs },
-	"uninstall":                    func() *flag.FlagSet { fs, _ := uninstallFlags(); return fs },
-	"migrate":                      migrateFlags,
-	"language":                     languageFlags,
-	"run":                          runFlags,
-	"status":                       statusFlags,
-	"update":                       func() *flag.FlagSet { fs, _, _, _ := updateFlags(); return fs },
-	"plugin catalog":               pluginCatalogFlags,
-	"plugin install":               func() *flag.FlagSet { fs, _ := pluginInstallFlags(); return fs },
-	"plugin list":                  pluginListFlags,
-	"plugin update":                func() *flag.FlagSet { fs, _, _, _ := pluginUpdateFlags(); return fs },
-	"encryption-password generate": func() *flag.FlagSet { fs, _, _ := encPassGenerateFlags(); return fs },
-	"encryption-password add":      func() *flag.FlagSet { fs, _ := encPassAddFlags(); return fs },
-	"encryption-password show":     encPassShowFlags,
-	"encryption-password list":     encPassListFlags,
-	"encryption-password remove":   func() *flag.FlagSet { fs, _, _, _ := encPassRemoveFlags(); return fs },
-	"completion install":           completionInstallFlags,
-	"completion remove":            completionRemoveFlags,
+	"register":                      func() *flag.FlagSet { fs, _, _, _, _, _, _, _ := registerFlags(); return fs },
+	"uninstall":                     func() *flag.FlagSet { fs, _ := uninstallFlags(); return fs },
+	"migrate":                       migrateFlags,
+	"config language":               languageFlags,
+	"run":                           runFlags,
+	"status":                        statusFlags,
+	"update":                        func() *flag.FlagSet { fs, _, _, _, _ := updateFlags(); return fs },
+	"config auto-update":            autoUpdateFlags,
+	"plugins catalog":               pluginCatalogFlags,
+	"plugins install":               func() *flag.FlagSet { fs, _ := pluginInstallFlags(); return fs },
+	"plugins list":                  pluginListFlags,
+	"plugins update":                func() *flag.FlagSet { fs, _, _, _ := pluginUpdateFlags(); return fs },
+	"encryption-passwords generate": func() *flag.FlagSet { fs, _, _ := encPassGenerateFlags(); return fs },
+	"encryption-passwords add":      func() *flag.FlagSet { fs, _ := encPassAddFlags(); return fs },
+	"encryption-passwords show":     encPassShowFlags,
+	"encryption-passwords list":     encPassListFlags,
+	"encryption-passwords remove":   func() *flag.FlagSet { fs, _, _, _ := encPassRemoveFlags(); return fs },
+	"config completion install":     completionInstallFlags,
+	"config completion remove":      completionRemoveFlags,
 }
 
 // rootCommand returns only recognized commands that can read or change Agent
@@ -227,32 +313,10 @@ func rootCommand(args []string) string {
 	if len(args) == 0 {
 		return ""
 	}
-	switch args[0] {
-	case "register", "run", "status", "update", "uninstall", "migrate", "language":
-		return args[0]
-	case "plugin":
-		if len(args) < 2 {
-			return ""
-		}
-		switch args[1] {
-		case "catalog", "install", "list", "update":
-			return "plugin " + args[1]
-		}
-	case "encryption-password":
-		if len(args) < 2 {
-			return ""
-		}
-		switch args[1] {
-		case "generate", "add", "show", "list", "remove":
-			return "encryption-password " + args[1]
-		}
-	case "completion":
-		if len(args) < 2 {
-			return ""
-		}
-		switch args[1] {
-		case "install", "remove":
-			return "completion " + args[1]
+	// The longest name of a command with flags that args begins with.
+	for n := min(len(args), 3); n > 0; n-- {
+		if name := strings.Join(args[:n], " "); commandFlags[name] != nil {
+			return name
 		}
 	}
 	return ""
@@ -263,7 +327,7 @@ func rootOnlyError(cmd string) error {
 }
 
 func cmdRegister(ctx context.Context, args []string) error {
-	fs, server, key, reactivation, name, lang, withCompletion := registerFlags()
+	fs, server, key, reactivation, name, lang, withCompletion, autoUpdate := registerFlags()
 	// A refusal here wrote nothing, so it exits with the status that tells the
 	// install script to put back the build it replaced.
 	fs.Init("register", flag.ContinueOnError)
@@ -276,7 +340,10 @@ func cmdRegister(ctx context.Context, args []string) error {
 	if *server == "" {
 		return flow.RefusedUnchanged(msg.Err.T("register.server_required", "register: --server is required"))
 	}
-	if err := flow.Register(ctx, flow.Options{ServerURL: *server, RegistrationKey: *key, ReactivationToken: *reactivation, Name: *name, Language: *lang}); err != nil {
+	// Ctrl+C at a prompt is a refusal too, while nothing has been written.
+	termio.SetInterruptStatus(flow.InterruptStatus(exitUnchanged))
+	defer termio.SetInterruptStatus(nil)
+	if err := flow.Register(ctx, flow.Options{ServerURL: *server, RegistrationKey: *key, ReactivationToken: *reactivation, Name: *name, Language: *lang, AutoUpdate: autoUpdate.value}); err != nil {
 		return err
 	}
 	if *withCompletion {
@@ -296,7 +363,7 @@ func cmdUninstall(ctx context.Context, args []string) error {
 }
 
 // cmdMigrate moves what the Plugins serve out of certbot's directories
-// (internal/migrate), then sends the host inventory the way `plugin install`
+// (internal/migrate), then sends the host inventory the way `plugins install`
 // does, so the web console suggests the moved certificates within one round
 // trip rather than at the service's next check-in. The service's own next
 // check-in then computes the same fingerprint and sends nothing again.
@@ -331,18 +398,18 @@ func cmdLanguage(args []string) error {
 	fs := languageFlags()
 	_ = fs.Parse(args)
 	if fs.NArg() > 1 {
-		return msg.Err.T("language.usage", "usage: easyssl-agent language [<code>]")
+		return msg.Err.T("language.usage", "usage: easyssl-agent config language [<code>]")
 	}
 	cfg, err := identity.LoadConfig()
 	if err != nil {
-		return stateError("language", err)
+		return stateError("config language", err)
 	}
 	if fs.NArg() == 0 {
 		if saved, ok := l10n.Base(cfg.Language); ok {
 			fmt.Println(msg.Describe(saved))
 			return nil
 		}
-		fmt.Println(msg.T("language.none_saved", "No language is saved on this host, so its commands speak {language}, from $EASYSSL_LANG or the locale. Save one with: sudo easyssl-agent language <code>", "language", msg.Describe(msg.Language())))
+		fmt.Println(msg.T("language.none_saved", "No language is saved on this host, so its commands speak {language}, from $EASYSSL_LANG or the locale. Save one with: sudo easyssl-agent config language <code>", "language", msg.Describe(msg.Language())))
 		return nil
 	}
 	lang, err := msg.Parse(fs.Arg(0))
@@ -381,10 +448,10 @@ func cmdRun(ctx context.Context, args []string) error {
 	msg.SetLanguage(l10n.English)
 
 	logger := agentLogger()
-	// This build's completion replaces the one an earlier build installed, so
-	// an update does not leave a renamed or removed command in it. Where none
-	// was installed, none is added.
-	if err := completion.Refresh("", completionTree()); err != nil {
+	// The completion an Agent before 0.3.0 installed lists that build's
+	// commands; this one's asks the installed build. Where none was installed,
+	// none is added.
+	if err := completion.Refresh("", service.BinaryPath); err != nil {
 		logger.Warn("refreshing the shell completion", "err", err)
 	}
 	// So key generation is reported in the same format as everything else the
@@ -413,6 +480,8 @@ func cmdRun(ctx context.Context, args []string) error {
 	// error level the first time and rarely after that: the condition does not
 	// change on its own, and a line a minute would bury the journal.
 	removedSince := time.Time{}
+	var tokenRefused atomic.Bool
+	go runAutoUpdates(ctx, runner, &tokenRefused, logger)
 	// The same for a Server that refuses this Agent's contract version: nothing
 	// on the host changes that but updating the Agent.
 	refusedSince := time.Time{}
@@ -433,6 +502,9 @@ func cmdRun(ctx context.Context, args []string) error {
 			fingerprint = ""
 		}
 		resp, err := api.Checkin(ctx, token, flow.CheckinBody(fingerprint))
+		if err == nil || isUnknownToken(err) {
+			tokenRefused.Store(err != nil)
+		}
 		if err == nil && !refusedSince.IsZero() {
 			logger.Info("the Server accepts this Agent's contract version again; resuming work")
 			sdnotify.Status("Checking in.")
@@ -462,11 +534,11 @@ func cmdRun(ctx context.Context, args []string) error {
 				if resp.OrganizationID != "" {
 					cfg.OrganizationID = resp.OrganizationID
 				}
-				// The language may have been changed on the host since this
-				// service read the configuration, and writing the copy held
-				// here would undo that.
+				// The language or automatic updates may have been changed on the
+				// host since this service read the configuration, and writing the
+				// copy held here would undo that.
 				if current, err := identity.LoadConfig(); err == nil {
-					cfg.Language = current.Language
+					cfg.Language, cfg.AutoUpdate = current.Language, current.AutoUpdate
 				}
 				if err := identity.SaveConfig(cfg); err != nil {
 					logger.Warn("could not record the Organization name", "err", err)
@@ -544,7 +616,7 @@ func cmdRun(ctx context.Context, args []string) error {
 
 // agentLogger writes to stderr, which systemd captures into the journal, at the
 // level EASYSSL_LOG_LEVEL asks for. The service and the subcommands an operator
-// runs by hand share it, so `easyssl-agent plugin install` shows the same
+// runs by hand share it, so `easyssl-agent plugins install` shows the same
 // Plugin exchange the service would log.
 //
 // The level and the format are environment variables rather than flags so that
@@ -689,6 +761,14 @@ func cmdStatus(args []string) error {
 		line(msg.T("status.label.token", "token"), msg.T("status.token.missing", "missing, so this Agent cannot authenticate"))
 	}
 	line(msg.T("status.label.state", "state"), stateDetail)
+	updates := msg.T("status.auto_update.off", "off (sudo easyssl-agent config auto-update on)")
+	if cfg.AutoUpdate {
+		updates = msg.T("status.auto_update.on", "on, every night")
+	}
+	line(msg.T("status.label.auto_update", "auto-update"), updates)
+	if record, ok := autoupdate.Load(); ok {
+		line(msg.T("status.label.last_update", "last update"), describeRun(record.Last))
+	}
 	return nil
 }
 
@@ -738,11 +818,12 @@ func isUnknownToken(err error) bool {
 	return ok && apiErr.Code == wire.CodeUnknownToken
 }
 
-// cmdPlugin dispatches the plugin subcommands. Plugins are fetched from the
+// cmdPlugins dispatches the plugins subcommands. Plugins are fetched from the
 // Server's Marketplace on demand; nothing is bundled into this binary.
-func cmdPlugin(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		return msg.Err.T("plugin.usage", "usage: easyssl-agent plugin <catalog|install|list|update> [flags]")
+func cmdPlugins(ctx context.Context, args []string) error {
+	usage := msg.T("plugin.usage", "usage: easyssl-agent plugins <catalog|install|list|update> [flags]")
+	if done, err := groupHelp(usage, args); done {
+		return err
 	}
 	switch args[0] {
 	case "catalog":
@@ -754,7 +835,7 @@ func cmdPlugin(ctx context.Context, args []string) error {
 	case "update":
 		return cmdPluginUpdate(ctx, args[1:])
 	default:
-		return msg.Err.T("plugin.unknown_command", "unknown plugin command \"{command}\" (want catalog, install, list or update)", "command", args[0])
+		return msg.Err.T("plugin.unknown_command", "unknown plugins command \"{command}\" (want catalog, install, list or update)", "command", args[0])
 	}
 }
 
@@ -762,17 +843,17 @@ func cmdPluginInstall(ctx context.Context, args []string) error {
 	fs, yes := pluginInstallFlags()
 	_ = fs.Parse(args)
 	if fs.NArg() == 0 {
-		return msg.Err.T("plugin.install.usage", "usage: easyssl-agent plugin install <name>... [--yes]")
+		return msg.Err.T("plugin.install.usage", "usage: easyssl-agent plugins install <name>... [--yes]")
 	}
 	names := fs.Args()
 
 	cfg, err := identity.LoadConfig()
 	if err != nil {
-		return stateError("plugin install", err)
+		return stateError("plugins install", err)
 	}
 	token, err := identity.LoadToken()
 	if err != nil {
-		return stateError("plugin install", err)
+		return stateError("plugins install", err)
 	}
 
 	api, err := serverapi.New(cfg.ServerURL)
@@ -880,7 +961,7 @@ func cmdPluginCatalog(ctx context.Context, args []string) error {
 
 	cfg, err := identity.LoadConfig()
 	if err != nil {
-		return stateError("plugin catalog", err)
+		return stateError("plugins catalog", err)
 	}
 	api, err := serverapi.New(cfg.ServerURL)
 	if err != nil {
@@ -917,7 +998,7 @@ func cmdPluginCatalog(ctx context.Context, args []string) error {
 		}
 		fmt.Println()
 	}
-	fmt.Println(msg.T("plugin.catalog.install_hint", "Install one with: easyssl-agent plugin install <name>"))
+	fmt.Println(msg.T("plugin.catalog.install_hint", "Install one with: easyssl-agent plugins install <name>"))
 	return nil
 }
 
@@ -932,7 +1013,7 @@ func cmdPluginList(args []string) error {
 		return err
 	}
 	if len(installed) == 0 {
-		fmt.Println(msg.T("plugin.list.empty", "No Plugins installed. Install one with: easyssl-agent plugin install generic-cli"))
+		fmt.Println(msg.T("plugin.list.empty", "No Plugins installed. Install one with: easyssl-agent plugins install generic-cli"))
 		return nil
 	}
 	for _, p := range installed {
@@ -971,7 +1052,7 @@ func pluginListLine(p wire.PluginInventory) string {
 
 // registerFlags is `register`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
-func registerFlags() (fs *flag.FlagSet, server *string, key *string, reactivation *string, name *string, lang *string, withCompletion *bool) {
+func registerFlags() (fs *flag.FlagSet, server *string, key *string, reactivation *string, name *string, lang *string, withCompletion *bool, autoUpdate *optionalBool) {
 	fs = newFlagSet("register",
 		msg.T("help.register.usage", "usage: easyssl-agent register --server <url> [flags]"),
 		msg.T("help.register.summary", "Registers this host's Agent with an easySSL Server, or resumes a deactivated one, and installs its service."))
@@ -982,10 +1063,33 @@ func registerFlags() (fs *flag.FlagSet, server *string, key *string, reactivatio
 	// No default from EASYSSL_LANG, unlike the flags above: the variable only
 	// pre-selects what the language step offers, because every install command
 	// the web console gives carries it, and the flag is what skips the step.
-	withCompletion = fs.Bool("completion", true, msg.T("register.flag.completion", "install tab completion of easyssl-agent for the shells whose completion is present on this host; --completion=false leaves it out, and \"easyssl-agent completion install\" adds it later"))
+	withCompletion = fs.Bool("completion", true, msg.T("register.flag.completion", "install tab completion of easyssl-agent for the shells whose completion is present on this host; --completion=false leaves it out, and \"easyssl-agent config completion install\" adds it later"))
 	lang = fs.String("lang", "", msg.T("register.flag.lang", "language of this Agent's commands, set without asking: {supported} (otherwise asked, defaulting to $EASYSSL_LANG, then the language already saved on this host, then the locale's)", "supported", msg.SupportedList()))
+	autoUpdate = &optionalBool{}
+	fs.Var(autoUpdate, "auto-update", msg.T("register.flag.auto_update", "update this Agent and its Plugins every night, set without asking; --auto-update=false leaves it off (otherwise asked, and on when there is no terminal; an Agent already registered keeps what it has)"))
 	return
 }
+
+// optionalBool is a boolean flag that tells one not given from one given as
+// false.
+type optionalBool struct{ value *bool }
+
+func (o *optionalBool) String() string {
+	if o == nil || o.value == nil {
+		return ""
+	}
+	return strconv.FormatBool(*o.value)
+}
+
+func (o *optionalBool) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err == nil {
+		o.value = &v
+	}
+	return err
+}
+
+func (o *optionalBool) IsBoolFlag() bool { return true }
 
 // uninstallFlags is `uninstall`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
@@ -1009,9 +1113,9 @@ func migrateFlags() (fs *flag.FlagSet) {
 // languageFlags is `language`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
 func languageFlags() (fs *flag.FlagSet) {
-	fs = newFlagSet("language",
-		msg.T("help.language.usage", "usage: easyssl-agent language [<code>]"),
-		msg.T("help.language.summary", "Prints the language this host's Agent commands speak, or saves another."))
+	fs = newFlagSet("config language",
+		msg.T("help.language.usage", "usage: easyssl-agent config language [<code>]"),
+		msg.T("help.language.summary", "Prints the language this host's Agent commands speak, or saves another.\n\nLanguages: {supported}", "supported", msg.SupportedList()))
 	return
 }
 
@@ -1033,30 +1137,30 @@ func statusFlags() (fs *flag.FlagSet) {
 	return
 }
 
-// pluginInstallFlags is `plugin install`'s flags, shared by the command and by the root
+// pluginInstallFlags is `plugins install`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
 func pluginInstallFlags() (fs *flag.FlagSet, yes *bool) {
-	fs = newFlagSet("plugin install",
-		msg.T("help.plugin_install.usage", "usage: easyssl-agent plugin install <name>... [--yes]"),
+	fs = newFlagSet("plugins install",
+		msg.T("help.plugin_install.usage", "usage: easyssl-agent plugins install <name>... [--yes]"),
 		msg.T("help.plugin_install.summary", "Installs Plugins from the Marketplace of this Agent's Server."))
 	yes = fs.Bool("yes", false, msg.T("plugin.install.flag.yes", "install without the confirmation prompt"))
 	return
 }
 
-// pluginCatalogFlags is `plugin catalog`'s flags, shared by the command and by the root
+// pluginCatalogFlags is `plugins catalog`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
 func pluginCatalogFlags() (fs *flag.FlagSet) {
-	fs = newFlagSet("plugin catalog",
-		msg.T("help.plugin_catalog.usage", "usage: easyssl-agent plugin catalog"),
+	fs = newFlagSet("plugins catalog",
+		msg.T("help.plugin_catalog.usage", "usage: easyssl-agent plugins catalog"),
 		msg.T("help.plugin_catalog.summary", "Lists the Plugins the Marketplace of this Agent's Server offers for this host."))
 	return
 }
 
-// pluginListFlags is `plugin list`'s flags, shared by the command and by the root
+// pluginListFlags is `plugins list`'s flags, shared by the command and by the root
 // check, which reads a help request with them (helpRequested).
 func pluginListFlags() (fs *flag.FlagSet) {
-	fs = newFlagSet("plugin list",
-		msg.T("help.plugin_list.usage", "usage: easyssl-agent plugin list"),
+	fs = newFlagSet("plugins list",
+		msg.T("help.plugin_list.usage", "usage: easyssl-agent plugins list"),
 		msg.T("help.plugin_list.summary", "Lists the Plugins installed on this host, with their versions."))
 	return
 }

@@ -83,12 +83,34 @@ func TestTrimDiscoverForwardsAnAnswerWithinTheBoundsAsPrinted(t *testing.T) {
 	}
 }
 
-// The case of easyssl-parent#363: references alone take the answer past the
-// limit, so whole installation points are left out from the end and the
-// warning names them, ahead of the Plugin's own.
+// A host at the contract's bound on installation points, each with an ordinary
+// certificate file: every one is forwarded, since one left out would be left
+// out of every report.
+func TestTrimDiscoverForwardsEveryCertificateOfALargeHost(t *testing.T) {
+	pem := func(n int) string {
+		return "-----BEGIN CERTIFICATE-----\n" + strings.Repeat(strings.Repeat("A", 64)+"\n", n/65) + "-----END CERTIFICATE-----\n"
+	}
+	var points []plugincontract.DiscoveredTarget
+	for i := 0; i < plugincontract.MaxDiscoveredTargets; i++ {
+		p := point(i, 2)
+		p.Certificate = &plugincontract.DiscoveredCertificate{
+			Domains: []string{fmt.Sprintf("site%d.example.com", i)}, KeyType: "ec-256", SHA256: strings.Repeat("a", 64),
+			CertificatePem: pem(1500), ChainPem: pem(1800),
+		}
+		points = append(points, p)
+	}
+	raw := mustJSON(discoverAnswer(points...))
+	if d := trimmed(t, raw, MaxForwardedDiscover); len(d.DiscoveredTargets) != len(points) || len(d.Warnings) != 1 {
+		t.Fatalf("%d of %d installation points kept of %d bytes, warnings %v", len(d.DiscoveredTargets), len(points), len(raw), d.Warnings)
+	}
+}
+
+// References alone take the answer past the limit, so whole installation
+// points are left out from the end and the warning names them, ahead of the
+// Plugin's own.
 func TestTrimDiscoverLeavesOutWholeInstallationPointsFromTheEnd(t *testing.T) {
 	var points []plugincontract.DiscoveredTarget
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 80; i++ {
 		points = append(points, point(i, 60))
 	}
 	raw := mustJSON(discoverAnswer(points...))
@@ -157,7 +179,7 @@ func TestDiscoverForwardsALargeAnswerTrimmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	var points []plugincontract.DiscoveredTarget
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 80; i++ {
 		points = append(points, point(i, 60))
 	}
 	m.runDiscover = func(context.Context, string) ([]byte, error) { return mustJSON(discoverAnswer(points...)), nil }

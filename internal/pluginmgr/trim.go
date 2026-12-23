@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
-	"github.com/easyssl-io/easyssl-agent/internal/plugintrace"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 )
@@ -20,9 +19,11 @@ import (
 const MaxDiscoverRead = 4 << 20
 
 // MaxForwardedDiscover bounds the discover answer this Agent forwards for one
-// Plugin, so that several Plugins together stay well inside the Server's
-// bound on one inventory report.
-const MaxForwardedDiscover = plugintrace.MaxPluginOutput
+// Plugin. It holds plugincontract.MaxDiscoveredTargets installation points,
+// each with its leaf and an intermediate, since what does not fit is left out
+// of every report alike. Three Plugins at the bound stay inside the Server's
+// 4 MiB on one inventory report, which it refuses whole past that.
+const MaxForwardedDiscover = 1 << 20
 
 const (
 	// maxNamed is how many of the installation points left out a warning names.

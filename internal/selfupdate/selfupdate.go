@@ -1,10 +1,8 @@
 // Package selfupdate replaces this Agent's own executable with the build the
 // Server's catalog offers (catalog.Response.Agent): it decides whether there
-// is one to take, fetches and checks it beside the running one, swaps it in
-// keeping the previous build, and puts that back when asked.
-//
-// The command that drives it, `easyssl-agent update`, restarts the service
-// between the swap and the check that the new build stays up.
+// is one to take, fetches and checks it beside the running one, and swaps it
+// in together with the Plugin builds it needs, keeping the previous builds and
+// putting them all back when the new Agent does not stay up (Replace).
 package selfupdate
 
 import (
@@ -134,19 +132,22 @@ func Stage(ctx context.Context, d Downloader, p Plan, binary string) (string, er
 	return staged, nil
 }
 
-// Swap keeps the running build as Previous(binary) and renames the staged
-// one into its place, which the running process survives: it keeps the inode
-// it was started from.
+// Swap keeps the installed build as Previous(binary) and renames the staged
+// one into its place, which a running process survives: it keeps the inode
+// it was started from. When it fails, the installed build is still in place.
 func Swap(binary, staged string) error {
 	prev := Previous(binary)
 	_ = os.Remove(prev)
 	if err := os.Link(binary, prev); err != nil {
-		return msg.Err.T("update.keep_previous_failed", "keeping the previous Agent as {path}: {err}", "path", prev, "err", err)
+		return msg.Err.T("update.keep_previous_failed", "keeping the previous build as {path}: {err}", "path", prev, "err", err)
 	}
 	if err := os.Rename(staged, binary); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(binary))
+	if err := syncDir(filepath.Dir(binary)); err != nil {
+		return errors.Join(err, os.Rename(prev, binary))
+	}
+	return nil
 }
 
 // Restore puts the build Swap kept back in place.
@@ -155,6 +156,51 @@ func Restore(binary string) error {
 		return err
 	}
 	return syncDir(filepath.Dir(binary))
+}
+
+// Replacement is one installed executable and the staged build to put in its
+// place.
+type Replacement struct{ Path, Staged string }
+
+// ErrRolledBack: the service did not stay up on the new builds, so every
+// previous one is back and the service was started on them.
+var ErrRolledBack = errors.New("the new builds were rolled back")
+
+// RestoreError: the service did not stay up on the new builds, and putting
+// the previous ones back failed for at least one.
+type RestoreError struct{ Err error }
+
+func (e RestoreError) Error() string { return e.Err.Error() }
+func (e RestoreError) Unwrap() error { return e.Err }
+
+// Replace swaps every build in, starts the service on them and keeps them only
+// if stays then says so; otherwise every previous build goes back, so an Agent
+// is never left beside Plugins it refuses. A swap that fails undoes the ones
+// before it and leaves the service alone. The builds are staged beforehand, so
+// a process killed here can leave a mix of old and new only between renames,
+// and running the update again completes it.
+func Replace(rs []Replacement, start func() error, stays func() bool) error {
+	for i, r := range rs {
+		if err := Swap(r.Path, r.Staged); err != nil {
+			return errors.Join(err, restoreAll(rs[:i]))
+		}
+	}
+	if start() == nil && stays() {
+		return nil
+	}
+	if err := restoreAll(rs); err != nil {
+		return RestoreError{err}
+	}
+	_ = start()
+	return ErrRolledBack
+}
+
+func restoreAll(rs []Replacement) error {
+	var errs []error
+	for _, r := range rs {
+		errs = append(errs, Restore(r.Path))
+	}
+	return errors.Join(errs...)
 }
 
 func syncDir(dir string) error {

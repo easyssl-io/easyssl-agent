@@ -3,6 +3,39 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.3.0
+
+Built against `easyssl-contract` 0.2.9. `uninstall` says, before it asks, how
+many Certificates are deployed through this Agent and which will stop renewing
+and sending notifications because no other active Agent is linked to them. With
+`--yes` it prints them and goes on, and when the Server cannot say, it says so.
+`update` downloads and checks the new Agent and every Plugin it updates before
+replacing any of them, then replaces them together and puts all the previous
+builds back if the new Agent does not stay up. A Plugin that could not be
+updated no longer leaves a new Agent that refuses it.
+
+A host can update its Agent and Plugins by itself every night. The installer
+asks, with yes as the default, and turns it on when there is no terminal to ask
+on; `--auto-update=false` leaves it off, and `easyssl-agent config
+auto-update on` or `off` changes it later. A host already registered keeps it
+off until then.
+Builds that were rolled back are not tried again until the Server offers
+others. `status` and the inventory say whether it is on and how the last update
+ended.
+
+Commands were renamed, and the old names are gone: `plugin` is now `plugins`,
+`encryption-password` is `encryption-passwords`, and `language` and
+`completion` are under `config`, beside `auto-update`. `easyssl-agent` alone
+lists every command with what it does. `run`, which the service runs, still
+works and is no longer listed. An `update` from an earlier version still
+finishes on this one.
+
+Tab completion asks the installed Agent on every Tab instead of listing its
+commands in the shell's file, so shells already open follow an update. Those
+open since before the update to this version need reopening once. It also
+completes the language codes, which `config language --help` now lists, and
+`on` and `off`.
+
 ## 0.2.15
 
 Built against `easyssl-contract` 0.2.8. When a `deploy` or `relocate` is

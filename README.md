@@ -18,24 +18,26 @@ module; wire types are not duplicated here.
 ## Commands
 
 ```
-easyssl-agent register --server <url> [--registration-key <key>] [--agent-name <name>] [--lang <code>]   register this host
+easyssl-agent register --server <url> [--registration-key <key>] [--agent-name <name>] [--lang <code>] [--auto-update=false]   register this host
 easyssl-agent register --server <url> --reactivation-token <token>    resume a deactivated Agent on this host
-easyssl-agent run                                                     the service loop (periodic check-in)
 easyssl-agent status                                                  print local state and what the Server says
 easyssl-agent version [--contract | --contracts]                      print this build's version, the contract version it speaks, or those it accepts from a Plugin
-easyssl-agent update [--check] [--agent-only] [--yes]                 update the Agent, then its Plugins, to the builds the Server offers
-easyssl-agent plugin catalog                                          list the Plugins the Marketplace offers for this host
-easyssl-agent plugin install <name>... [--yes]                        install Plugins from the Marketplace
-easyssl-agent plugin list                                             list the installed Plugins
-easyssl-agent plugin update [<name>...] [--check] [--allow-downgrade] [--yes]   update the installed Plugins, or those named
-easyssl-agent encryption-password generate [--name <name>] [--yes]   generate an Encryption password, for sharing keys between Agents
-easyssl-agent encryption-password add [--file <path>]                 add an Encryption password generated on another Agent
-easyssl-agent encryption-password show [<fingerprint>]                show one stored here, to add it elsewhere
-easyssl-agent encryption-password list                                list those stored here
-easyssl-agent encryption-password remove [<fingerprint> | --password | --file <path>] [--yes]   remove one from this host
+easyssl-agent update [--check] [--agent-only] [--yes]                 update the Agent and its Plugins to the builds the Server offers
+easyssl-agent config auto-update [on|off]                             print or change whether this host updates itself every night
+easyssl-agent plugins catalog                                         list the Plugins the Marketplace offers for this host
+easyssl-agent plugins install <name>... [--yes]                       install Plugins from the Marketplace
+easyssl-agent plugins list                                            list the installed Plugins
+easyssl-agent plugins update [<name>...] [--check] [--allow-downgrade] [--yes]   update the installed Plugins, or those named
+easyssl-agent encryption-passwords generate [--name <name>] [--yes]   generate an Encryption password, for sharing keys between Agents
+easyssl-agent encryption-passwords add [--file <path>]                add an Encryption password generated on another Agent
+easyssl-agent encryption-passwords show [<fingerprint>]               show one stored here, to add it elsewhere
+easyssl-agent encryption-passwords list                               list those stored here
+easyssl-agent encryption-passwords remove [<fingerprint> | --password | --file <path>] [--yes]   remove one from this host
 easyssl-agent uninstall [--yes]                                       deactivate and remove the Agent
 easyssl-agent migrate                                                 move what the Plugins serve out of certbot's directories
-easyssl-agent language [<code>]                                       print or change the language the commands speak
+easyssl-agent config language [<code>]                                print or change the language the commands speak
+easyssl-agent config completion <install|remove>                      add or remove tab completion for the shells on this host
+easyssl-agent run                                                     the service loop (periodic check-in); what the service runs, and not listed in the help
 ```
 
 Output goes to stdout and errors to stderr, both written in the host's language
@@ -83,14 +85,17 @@ in the language chosen, and then:
    `EASYSSL_AGENT_NAME` if given, otherwise the host's hostname offered as an editable
    default at the prompt. A reactivation token names an Agent that already has
    a name, so nothing is asked.
-3. Captures best-effort host diagnostics (hostname, OS, host type) and submits
+3. Asks whether to update the Agent and its Plugins automatically (Automatic
+   updates below), where Enter is yes. `--auto-update` or `--auto-update=false`
+   decides without asking.
+4. Captures best-effort host diagnostics (hostname, OS, host type) and submits
    the registration. The Server names Agents: it mints the public id
    (`agnt-…`) and returns it with a one-time bearer token. The host persists
    the Server URL in `/etc/easyssl/config.json` and the token in
    `/var/lib/easyssl/agent.token`, both root-only (`0600`), and
    neither the id nor the name: both are the Server's to say, and any
    authenticated call answers them. The Server keeps only the token's hash.
-4. Installs and starts the service, which runs `run` to check in
+5. Installs and starts the service, which runs `run` to check in
    periodically, under whichever init system the host runs:
 
    | Init system | Service | Restarts on exit | Output |
@@ -104,7 +109,7 @@ in the language chosen, and then:
    The init system is the one running as PID 1. On any other, `register`
    refuses before contacting the Server; run `easyssl-agent run` under the
    host's own supervisor instead.
-5. With a registration key, prints the web console Plugin Marketplace URL, then
+6. With a registration key, prints the web console Plugin Marketplace URL, then
    waits for an operator to authorize the Agent. The URL remains visible if
    the wait is interrupted; the installed service keeps polling, so
    authorization can complete later. With a reactivation token the Agent is
@@ -129,7 +134,8 @@ curl -fsSL <server-url>/install | sudo EASYSSL_REGISTRATION_KEY=<key> bash
 The prompts still work in that form: the script arrives on stdin, so the Agent
 reads the operator from the controlling terminal (`/dev/tty`) instead. Where
 there is no terminal at all (cloud-init, CI), pass the name up front and it
-never prompts:
+never prompts (automatic updates are then on, unless `bash -s --
+--auto-update=false` says otherwise):
 
 ```
 curl -fsSL <server-url>/install | sudo EASYSSL_REGISTRATION_KEY=<key> EASYSSL_AGENT_NAME=web-01 bash
@@ -174,8 +180,8 @@ console gives carries it, and the host's operator may read another language
 than whoever copied the command.
 
 The choice is saved as `language` in `/etc/easyssl/config.json` and every later
-command speaks it. `easyssl-agent language` prints it and `sudo easyssl-agent
-language <code>` changes it; re-running the installer asks again. `EASYSSL_LANG`
+command speaks it. `easyssl-agent config language` prints it and `sudo easyssl-agent
+config language <code>` changes it; re-running the installer asks again. `EASYSSL_LANG`
 overrides the saved language for one run:
 
 ```
@@ -195,7 +201,7 @@ the host's language; a text the Agent writes for the web console, the warning
 for a Plugin that did not answer `describe` or `discover`, is sent in every
 language so each reader gets their own.
 
-A Plugin's own text (its Marketplace description in `easyssl-agent plugin
+A Plugin's own text (its Marketplace description in `easyssl-agent plugins
 catalog`) is shown in the host's language when the Plugin supplies it, and in
 English otherwise.
 
@@ -262,26 +268,28 @@ print.
 
 ## Updating
 
-`sudo easyssl-agent update` brings the Agent, then its Plugins, to the builds
-the catalog of the Server it is registered with offers. The Agent goes first,
-because an Agent too old for the current Plugins refuses them; the new Agent
-then updates the Plugins, as `easyssl-agent plugin update --yes` would.
+`sudo easyssl-agent update` brings the Agent and its Plugins to the builds the
+catalog of the Server it is registered with offers. When the Agent changes,
+they change together or not at all: every build is downloaded and checked
+before anything is replaced, so one Plugin that cannot be downloaded leaves the
+whole host as it was.
 `--check` only prints what would change, `--agent-only` leaves the Plugins as
 they are, and `--yes` skips the confirmation.
 
 A build is current when its SHA-256 is the one the catalog lists, whatever its
 version says, and a build offered at a lower version than the running one is
 never taken, so a Server holding an older Agent does not downgrade a host. The
-same holds for each Plugin, except that `plugin update --allow-downgrade`
+same holds for each Plugin, except that `plugins update --allow-downgrade`
 installs an older Marketplace build when that is the intent. The
 new build is downloaded beside the installed one as `easyssl-agent.new`, its
 SHA-256 is checked, and it is run once (`easyssl-agent version`) to prove it
-runs on this host and is the version offered. Only then is it renamed into
-place, keeping the previous build as `easyssl-agent.prev`, and the service
-restarted. The update is done once the new build's service has a check-in
+runs on this host and is the version offered. Each Plugin's new build is
+downloaded and checked the same way in the Plugin directory. Only then are they
+all renamed into place, keeping the previous builds as `easyssl-agent.prev` and
+`<plugin>.prev`, and the service restarted. The update is done once the new build's service has a check-in
 accepted, which it records in `/var/lib/easyssl/checked-in`; if the service is
 found not active before then, at looks a second apart for at most fifteen
-seconds, the previous build is put back and the service restarted on it.
+seconds, every previous build is put back and the service restarted on them.
 
 Before the swap, the new build is asked which contract versions it accepts
 from a Plugin (`easyssl-agent version --contracts`), and every installed
@@ -296,6 +304,27 @@ The downloads are outside the contract check, so an Agent the Server refuses
 for its contract version can still update itself. An Agent built before this
 command existed is updated by running the install command again, which the
 web console shows in its place.
+
+### Automatic updates
+
+A host with automatic updates on runs that same update once a night, at a
+random time between 02:00 and 05:00 on its own clock. The installer asks, and
+`sudo easyssl-agent config auto-update on` or `off` changes it later. Only the host
+does: nothing the Server answers turns it on or off. A host registered before
+the installer asked has it off, and one that is down through the window waits
+for the next night.
+
+The service starts the update apart from itself (on systemd in a scope of its
+own), so the restart it ends in does not stop it halfway, and takes no new work
+from the Server meanwhile. An update that fails is tried again the next night.
+Builds that were rolled back are not tried again until the Server offers
+others, though `sudo easyssl-agent update` by hand still tries them.
+
+How the last one ended is kept in `/var/lib/easyssl/update.json`, printed by
+`status` and shown in the web console.
+
+Builds are checked against the SHA-256 the Server's catalog lists and are not
+signed, so a host with this on installs, as root, whatever its Server offers.
 
 ## Seeing what a Plugin was asked to do
 
@@ -321,7 +350,7 @@ journalctl -u easyssl-agent -f
 ```
 
 The same variable works on the subcommands, so `EASYSSL_LOG_LEVEL=debug
-easyssl-agent plugin install <name>` shows the `describe` exchange without the
+easyssl-agent plugins install <name>` shows the `describe` exchange without the
 service in the way. That is usually the one you want while writing a Plugin:
 what a build declares about itself is where it most often disagrees with what
 its author meant.
@@ -402,8 +431,8 @@ it, checks that it is the key it was named for, and adds it to its keystore. The
 Agent never encrypts a key on its own initiative.
 
 ```bash
-sudo easyssl-agent encryption-password generate --name web-servers   # on the first host; prints the password
-sudo easyssl-agent encryption-password add                           # on each other host; asks for it
+sudo easyssl-agent encryption-passwords generate --name web-servers   # on the first host; prints the password
+sudo easyssl-agent encryption-passwords add                           # on each other host; asks for it
 ```
 
 ```text

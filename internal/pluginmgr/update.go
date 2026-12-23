@@ -2,14 +2,17 @@ package pluginmgr
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/version"
+	"github.com/easyssl-io/easyssl-contract/catalog"
 	"github.com/easyssl-io/easyssl-contract/plugincontract"
 )
 
-// UpdateState is what `plugin update` does with one installed Plugin.
+// UpdateState is what `plugins update` does with one installed Plugin.
 type UpdateState string
 
 const (
@@ -34,7 +37,7 @@ const (
 )
 
 // AllowDowngrade marks every UpdateOlder in plan as UpdateNeeded, for
-// `plugin update --allow-downgrade`.
+// `plugins update --allow-downgrade`.
 func AllowDowngrade(plan []PluginUpdate) {
 	for i := range plan {
 		if plan[i].State == UpdateOlder {
@@ -53,7 +56,10 @@ type PluginUpdate struct {
 	// OfferedContract is the contract version the catalog's build was made
 	// against, empty when the catalog does not say.
 	OfferedContract string
-	State           UpdateState
+	// OfferedDigest is the SHA-256 of the catalog's build for this platform,
+	// the one InstallPlanned installs.
+	OfferedDigest string
+	State         UpdateState
 }
 
 // PlanUpdates compares each installed Plugin, or only those named, with the
@@ -66,7 +72,7 @@ func (m *Manager) PlanUpdates(ctx context.Context, ids []string, goos, goarch st
 	}
 	for _, id := range ids {
 		if !slices.ContainsFunc(installed, func(i Installed) bool { return i.ID == id }) {
-			return nil, msg.Err.T("plugin.update.not_installed", "{plugin} is not installed on this host; install it with `easyssl-agent plugin install {plugin}`", "plugin", id)
+			return nil, msg.Err.T("plugin.update.not_installed", "{plugin} is not installed on this host; install it with `easyssl-agent plugins install {plugin}`", "plugin", id)
 		}
 	}
 	cat, err := m.catalog.Catalog(ctx)
@@ -91,6 +97,7 @@ func (m *Manager) PlanUpdates(ctx context.Context, ids []string, goos, goarch st
 		default:
 			u.Offered, u.OfferedContract = entry.Version, entry.ContractVersion
 			a, ok := artifactFor(entry, goos, goarch)
+			u.OfferedDigest = a.SHA256
 			switch {
 			case !ok:
 				u.State = UpdateNoBuild
@@ -107,4 +114,80 @@ func (m *Manager) PlanUpdates(ctx context.Context, ids []string, goos, goarch st
 		out = append(out, u)
 	}
 	return out, nil
+}
+
+// StagedUpdate is a Plugin build downloaded and checked beside the installed
+// one, which it has not replaced.
+type StagedUpdate struct {
+	ID, Version string
+	// Contract is the contract version the build answers describe with.
+	Contract string
+	// Path is the installed executable, Staged the build to rename over it.
+	Path, Staged string
+}
+
+// StageUpdates downloads and checks, replacing nothing, the planned build of
+// every Plugin plan updates once an Agent accepting the breaking contract
+// versions accepts is installed: those marked UpdateNeeded, and those marked
+// UpdateNeedsAgent that Agent runs. `update` swaps them in together with the
+// Agent, so one that cannot be prepared fails here, with the host untouched
+// and nothing left staged.
+func (m *Manager) StageUpdates(ctx context.Context, plan []PluginUpdate, goos, goarch string, accepts []string) (staged []StagedUpdate, err error) {
+	defer func() {
+		if err != nil {
+			DiscardStaged(staged)
+			staged = nil
+		}
+	}()
+	newAgentRuns := func(contract string) bool {
+		breaking, ok := plugincontract.BreakingVersion(contract)
+		return ok && slices.Contains(accepts, breaking)
+	}
+	// A build only this Agent runs is staged too: the caller then refuses to
+	// strand it (selfupdate.Strands), which names the reason better.
+	runs := func(contract string) bool { return plugincontract.Compatible(contract) || newAgentRuns(contract) }
+	var wanted []PluginUpdate
+	for _, u := range plan {
+		if u.State == UpdateNeeded || (u.State == UpdateNeedsAgent && newAgentRuns(u.OfferedContract)) {
+			wanted = append(wanted, u)
+		}
+	}
+	if len(wanted) == 0 {
+		return nil, nil
+	}
+	cat, err := m.readCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range wanted {
+		s, err := m.stage(ctx, cat, u, goos, goarch, runs)
+		if err != nil {
+			return staged, msg.Err.T("update.plugin.not_staged", "{plugin} could not be prepared, so nothing was changed, the Agent included: {err}", "plugin", u.ID, "err", err)
+		}
+		staged = append(staged, s)
+	}
+	return staged, nil
+}
+
+func (m *Manager) stage(ctx context.Context, cat catalog.Response, u PluginUpdate, goos, goarch string, runs func(string) bool) (StagedUpdate, error) {
+	tmp, _, err := m.fetch(ctx, cat, u.ID, goos, goarch, u.OfferedDigest, runs)
+	if err != nil {
+		return StagedUpdate{}, err
+	}
+	desc, _, err := m.describeRaw(ctx, tmp, u.ID)
+	// A build only the new Agent runs is refused here for its contract alone,
+	// after its answer was decoded. The rest of that answer follows rules this
+	// Agent does not know, so it is not judged.
+	if err != nil && (plugincontract.Compatible(desc.ContractVersion) || !runs(desc.ContractVersion)) {
+		_ = os.Remove(tmp)
+		return StagedUpdate{}, msg.Err.T("plugin.install.unusable_answer", "the Plugin's answer is not usable, so it was not installed: {err}", "err", err)
+	}
+	return StagedUpdate{ID: u.ID, Version: desc.Version, Contract: desc.ContractVersion, Path: filepath.Join(m.installDir, u.ID), Staged: tmp}, nil
+}
+
+// DiscardStaged removes the staged builds that were not renamed into place.
+func DiscardStaged(staged []StagedUpdate) {
+	for _, s := range staged {
+		_ = os.Remove(s.Staged)
+	}
 }

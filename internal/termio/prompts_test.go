@@ -11,7 +11,7 @@ import (
 
 // Every prompt reads through ReadLine, the only read Ctrl+C ends: the Agent
 // catches SIGINT to cancel its work, so a line read any other way swallows
-// Ctrl+C, as the [y/N] of `update`, `plugin install` and `encryption-password`
+// Ctrl+C, as the [y/N] of `update`, `plugins install` and `encryption-passwords`
 // did until each prompt was routed here.
 func TestEveryPromptReadsThroughReadLine(t *testing.T) {
 	direct := regexp.MustCompile(`\.ReadString\(|\.ReadLine\(\)|bufio\.NewScanner\(os\.Stdin\)|fmt\.Scan`)

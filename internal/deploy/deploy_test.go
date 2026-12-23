@@ -73,7 +73,7 @@ func TestFailuresAreReportedInEveryLanguage(t *testing.T) {
 		t.Fatalf("AgentMessage = %v, want English and Spanish", res.AgentMessage)
 	}
 	for lang, text := range res.AgentMessage {
-		if !strings.Contains(text, statErr.Error()) || !strings.Contains(text, "easyssl-agent plugin install generic-cli") {
+		if !strings.Contains(text, statErr.Error()) || !strings.Contains(text, "easyssl-agent plugins install generic-cli") {
 			t.Fatalf("%s reads %q, without the operating system's error or the command as produced", lang, text)
 		}
 	}
@@ -233,7 +233,7 @@ func TestAnUnusablePluginNamesTheReinstall(t *testing.T) {
 		t.Fatal("a Deployment with an unusable Plugin succeeded")
 	}
 	got := res.AgentMessage["en"]
-	for _, want := range []string{"cannot be used", "did not answer `describe` usably", "easyssl-agent plugin install generic-cli"} {
+	for _, want := range []string{"cannot be used", "did not answer `describe` usably", "easyssl-agent plugins install generic-cli"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("message %q lacks %q", got, want)
 		}

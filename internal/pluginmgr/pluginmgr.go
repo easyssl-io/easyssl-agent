@@ -129,7 +129,7 @@ func (e DigestMismatchError) Error() string {
 }
 
 // Installable is whether each of pluginIDs is one Install would fetch, judged
-// from the catalog alone, so `plugin install` can refuse before it asks the
+// from the catalog alone, so `plugins install` can refuse before it asks the
 // person to authorize anything. Install judges again, since the catalog can
 // change in between.
 func (m *Manager) Installable(ctx context.Context, pluginIDs []string, goos, goarch string) error {
@@ -138,7 +138,7 @@ func (m *Manager) Installable(ctx context.Context, pluginIDs []string, goos, goa
 		return err
 	}
 	for _, id := range pluginIDs {
-		if _, err := installable(cat, id, goos, goarch); err != nil {
+		if _, err := installable(cat, id, goos, goarch, plugincontract.Compatible); err != nil {
 			return msg.Err.T("plugin.install.refused", "{plugin}: {err}", "plugin", id, "err", err)
 		}
 	}
@@ -153,9 +153,9 @@ func (m *Manager) readCatalog(ctx context.Context) (catalog.Response, error) {
 	return cat, nil
 }
 
-// installable is the build of pluginID for goos/goarch that cat offers and
-// this Agent would install, or why there is none.
-func installable(cat catalog.Response, pluginID, goos, goarch string) (catalog.Artifact, error) {
+// installable is the build of pluginID for goos/goarch that cat offers and an
+// Agent running the contracts runs accepts would install, or why there is none.
+func installable(cat catalog.Response, pluginID, goos, goarch string, runs func(contract string) bool) (catalog.Artifact, error) {
 	if !validPluginID.MatchString(pluginID) {
 		return catalog.Artifact{}, msg.Err.T("plugin.install.invalid_name", "\"{plugin}\" is not a valid Plugin name", "plugin", pluginID)
 	}
@@ -169,9 +169,9 @@ func installable(cat catalog.Response, pluginID, goos, goarch string) (catalog.A
 	if entry.Party != catalog.PartyFirst {
 		return catalog.Artifact{}, msg.Err.T("plugin.install.not_first_party", "{plugin} is not a first-party Plugin, and this Agent installs only those", "plugin", pluginID)
 	}
-	// The catalog says which contract the build speaks, so one this Agent would
+	// The catalog says which contract the build speaks, so one the Agent would
 	// refuse is refused before it is downloaded rather than after.
-	if entry.ContractVersion != "" && !plugincontract.Compatible(entry.ContractVersion) {
+	if entry.ContractVersion != "" && !runs(entry.ContractVersion) {
 		return catalog.Artifact{}, refusedContract(entry.ContractVersion)
 	}
 	artifact, ok := artifactFor(entry, goos, goarch)
@@ -195,29 +195,31 @@ func installable(cat catalog.Response, pluginID, goos, goarch string) (catalog.A
 // Nothing is recorded or reported from here: the executable on disk is the
 // record, and the host inventory the caller sends next is the report.
 func (m *Manager) Install(ctx context.Context, pluginID, goos, goarch string) (Installed, error) {
+	return m.install(ctx, pluginID, goos, goarch, "")
+}
+
+// InstallPlanned installs the build u was planned with, and nothing else: a
+// catalog that offers other bytes by now, such as an older build after a
+// Server change, is refused, since the person confirmed the planned one.
+func (m *Manager) InstallPlanned(ctx context.Context, u PluginUpdate, goos, goarch string) (Installed, error) {
+	return m.install(ctx, u.ID, goos, goarch, u.OfferedDigest)
+}
+
+// install is Install, refusing a catalog build whose digest is not planned
+// when planned is set.
+func (m *Manager) install(ctx context.Context, pluginID, goos, goarch, planned string) (Installed, error) {
 	cat, err := m.readCatalog(ctx)
 	if err != nil {
 		return Installed{}, err
 	}
-	artifact, err := installable(cat, pluginID, goos, goarch)
-	if err != nil {
-		return Installed{}, err
-	}
-
 	// Everything is checked on a temporary file beside the installed one, which
 	// replaces it only once the checks pass: a download that fails them, such as
 	// one from a Server mid-upgrade, leaves the working build in place.
-	tmp, digest, err := m.download(ctx, artifact.URL)
+	tmp, digest, err := m.fetch(ctx, cat, pluginID, goos, goarch, planned, plugincontract.Compatible)
 	if err != nil {
 		return Installed{}, err
 	}
 	defer os.Remove(tmp) // a no-op once renamed
-	// A mismatch means the download was not what the catalog offered. This is
-	// integrity, not authentication: it catches a truncated, stale or
-	// wrong-architecture artifact.
-	if digest != artifact.SHA256 {
-		return Installed{}, DigestMismatchError{PluginID: pluginID, Want: artifact.SHA256, Got: digest}
-	}
 	desc, err := m.describe(ctx, tmp, pluginID)
 	if err != nil {
 		return Installed{}, msg.Err.T("plugin.install.unusable_answer", "the Plugin's answer is not usable, so it was not installed: {err}", "err", err)
@@ -227,6 +229,30 @@ func (m *Manager) Install(ctx context.Context, pluginID, goos, goarch string) (I
 		return Installed{}, err
 	}
 	return Installed{ID: pluginID, Version: desc.Version, Digest: digest, Path: path}, nil
+}
+
+// fetch downloads the build of pluginID cat offers, as download does, and
+// checks it is the one cat names and, when planned is set, the planned one.
+func (m *Manager) fetch(ctx context.Context, cat catalog.Response, pluginID, goos, goarch, planned string, runs func(contract string) bool) (path, digest string, err error) {
+	artifact, err := installable(cat, pluginID, goos, goarch, runs)
+	if err != nil {
+		return "", "", err
+	}
+	if planned != "" && artifact.SHA256 != planned {
+		return "", "", msg.Err.T("plugin.update.offer_changed", "the Marketplace's build of {plugin} changed after the plan, so nothing was installed; run the update again to see the new plan", "plugin", pluginID)
+	}
+	path, digest, err = m.download(ctx, artifact.URL)
+	if err != nil {
+		return "", "", err
+	}
+	// A mismatch means the download was not what the catalog offered. This is
+	// integrity, not authentication: it catches a truncated, stale or
+	// wrong-architecture artifact.
+	if digest != artifact.SHA256 {
+		_ = os.Remove(path)
+		return "", "", DigestMismatchError{PluginID: pluginID, Want: artifact.SHA256, Got: digest}
+	}
+	return path, digest, nil
 }
 
 // describe runs a Plugin's describe and applies every check an answer must

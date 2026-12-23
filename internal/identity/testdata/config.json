@@ -2,5 +2,6 @@
   "serverUrl": "https://console.easyssl.io",
   "organizationName": "Northwind",
   "organizationId": "org-northwindaaaaaa",
-  "language": "es"
+  "language": "es",
+  "autoUpdate": true
 }

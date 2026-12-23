@@ -8,40 +8,62 @@ import (
 
 	"github.com/easyssl-io/easyssl-agent/internal/completion"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
+	"github.com/easyssl-io/easyssl-agent/internal/service"
+	"github.com/easyssl-io/easyssl-contract/l10n"
 )
 
-// commandTree is every command word main dispatches, for shell completion:
-// the top level and each group's subcommands. A command added to main's switch
-// or to a group's is added here; TestCommandTreeMatchesTheCommands holds it to
-// commandFlags.
+// commandTree is every command word main dispatches, for shell completion and
+// the help: the top level and each group's subcommands. A command added to
+// main's switch or to a group's is added here;
+// TestCommandTreeMatchesTheCommands holds it to commandFlags. `run` is not
+// here, so neither offers it (usageText).
 var commandTree = map[string][]string{
-	"":                    {"register", "run", "status", "update", "uninstall", "migrate", "plugin", "encryption-password", "completion", "language", "version", "help"},
-	"plugin":              {"catalog", "install", "list", "update"},
-	"encryption-password": {"generate", "add", "show", "list", "remove"},
-	"completion":          {"install", "remove", "bash", "zsh", "fish"},
+	"":                     {"register", "status", "update", "plugins", "encryption-passwords", "migrate", "config", "uninstall", "version", "help"},
+	"plugins":              {"catalog", "install", "list", "update"},
+	"encryption-passwords": {"generate", "add", "show", "list", "remove"},
+	"config":               {"language", "auto-update", "completion"},
+	"config completion":    {"install", "remove", "bash", "zsh", "fish"},
 }
 
 // completionTree is commandTree with each command's flags, read from the flag
 // sets the commands parse with, so completion offers what this build takes.
 func completionTree() completion.Tree {
-	t := completion.Tree{Words: commandTree, Flags: map[string][]string{}}
+	t := completion.Tree{Words: commandTree, Flags: map[string][]string{}, Values: map[string][]string{
+		"config language":    l10n.Supported(),
+		"config auto-update": {"on", "off"},
+	}}
 	flags := map[string]func() *flag.FlagSet{"version": func() *flag.FlagSet { fs, _, _ := versionFlags(); return fs }}
 	for k, v := range commandFlags {
 		flags[k] = v
 	}
+	delete(flags, "run")
 	for path, f := range flags {
 		var names []string
-		f().VisitAll(func(fl *flag.Flag) { names = append(names, "--"+fl.Name) })
+		f().VisitAll(func(fl *flag.Flag) {
+			if !hidden(fl) {
+				names = append(names, "--"+fl.Name)
+			}
+		})
 		sort.Strings(names)
 		t.Flags[path] = names
 	}
 	return t
 }
 
+// cmdComplete answers a Tab in the shell (completion.Subcommand): what this
+// build offers there, one to a line. It reads nothing on the host, so it needs
+// no root.
+func cmdComplete(words []string) {
+	for _, o := range completionTree().Offer(words) {
+		fmt.Println(o)
+	}
+}
+
 // cmdCompletion installs, removes or prints the shell completion.
 func cmdCompletion(args []string) error {
-	if len(args) == 0 {
-		return msg.Err.T("completion.usage", "usage: easyssl-agent completion <install|remove|bash|zsh|fish>")
+	usage := msg.T("completion.usage", "usage: easyssl-agent config completion <install|remove|bash|zsh|fish>")
+	if done, err := groupHelp(usage, args); done {
+		return err
 	}
 	switch args[0] {
 	case "install":
@@ -60,7 +82,7 @@ func cmdCompletion(args []string) error {
 		}
 		return err
 	case "bash", "zsh", "fish":
-		s, err := completion.Script(args[0], completionTree())
+		s, err := completion.Script(args[0], service.BinaryPath)
 		if err != nil {
 			return err
 		}
@@ -74,7 +96,7 @@ func cmdCompletion(args []string) error {
 // installCompletion writes the completion for each shell present on this host
 // and says which files it wrote, or that no shell's completion was found.
 func installCompletion() error {
-	written, err := completion.Install("", completionTree())
+	written, err := completion.Install("", service.BinaryPath)
 	for _, p := range written {
 		fmt.Println(msg.T("completion.installed", "✓ Shell completion installed: {path}", "path", p))
 	}
@@ -90,15 +112,15 @@ func installCompletion() error {
 // completionInstallFlags is `completion install`'s flags, shared by the
 // command and by the root check, which reads a help request with them.
 func completionInstallFlags() *flag.FlagSet {
-	return newFlagSet("completion install",
-		msg.T("help.completion_install.usage", "usage: easyssl-agent completion install"),
+	return newFlagSet("config completion install",
+		msg.T("help.completion_install.usage", "usage: easyssl-agent config completion install"),
 		msg.T("help.completion_install.summary", "Installs tab completion of easyssl-agent for bash, zsh and fish, for each one whose completion is present on this host. It works from the next shell opened."))
 }
 
 // completionRemoveFlags is `completion remove`'s flags, shared by the command
 // and by the root check, which reads a help request with them.
 func completionRemoveFlags() *flag.FlagSet {
-	return newFlagSet("completion remove",
-		msg.T("help.completion_remove.usage", "usage: easyssl-agent completion remove"),
+	return newFlagSet("config completion remove",
+		msg.T("help.completion_remove.usage", "usage: easyssl-agent config completion remove"),
 		msg.T("help.completion_remove.summary", "Removes the tab completion of easyssl-agent installed on this host."))
 }

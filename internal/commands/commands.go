@@ -42,10 +42,22 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running map[string]bool // command ids in flight, so a nudge racing the timer acts once
+
+	// hold is read-locked by every command running, and locked by Hold.
+	hold sync.RWMutex
 }
 
 func NewRunner(api Fetcher, token string, logger *slog.Logger, handlers map[string]Handler) *Runner {
 	return &Runner{api: api, token: token, logger: logger, handlers: handlers, running: map[string]bool{}}
+}
+
+// Hold waits for the commands running now to finish and starts no other until
+// the function it returns is called: an update restarts this service, which
+// would end a Deployment halfway. What the Server asks for meanwhile stays
+// outstanding, for the Reconcile the caller runs afterwards.
+func (r *Runner) Hold() (release func()) {
+	r.hold.Lock()
+	return r.hold.Unlock
 }
 
 // Reconcile fetches everything outstanding and works through it. The event
@@ -73,6 +85,12 @@ func (r *Runner) Reconcile(ctx context.Context) {
 // on the next fetch against work already recorded, which is why a handler has
 // to tolerate running twice.
 func (r *Runner) runOne(ctx context.Context, cmd wire.Command) {
+	// Never waited for: the check-in loop calls this, and an Agent that waited
+	// here would read as offline.
+	if !r.hold.TryRLock() {
+		return
+	}
+	defer r.hold.RUnlock()
 	if !r.claim(cmd.ID) {
 		return
 	}
