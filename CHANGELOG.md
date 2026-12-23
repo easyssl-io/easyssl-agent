@@ -30,6 +30,12 @@ lists every command with what it does. `run`, which the service runs, still
 works and is no longer listed. An `update` from an earlier version still
 finishes on this one.
 
+Tab completion asks the installed Agent on every Tab instead of listing its
+commands in the shell's file, so shells already open follow an update. Those
+open since before the update to this version need reopening once. It also
+completes the language codes, which `config language --help` now lists, and
+`on` and `off`.
+
 ## 0.2.15
 
 Built against `easyssl-contract` 0.2.8. When a `deploy` or `relocate` is

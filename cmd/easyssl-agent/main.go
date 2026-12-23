@@ -57,6 +57,12 @@ import (
 )
 
 func main() {
+	// First, since it runs on every Tab as whoever is logged in, and says
+	// nothing in any language.
+	if len(os.Args) > 1 && os.Args[1] == completion.Subcommand {
+		cmdComplete(os.Args[2:])
+		return
+	}
 	// Before anything is said, usage and refusals included.
 	msg.SetLanguage(commandLanguage())
 	if len(os.Args) < 2 {
@@ -431,10 +437,10 @@ func cmdRun(ctx context.Context, args []string) error {
 	msg.SetLanguage(l10n.English)
 
 	logger := agentLogger()
-	// This build's completion replaces the one an earlier build installed, so
-	// an update does not leave a renamed or removed command in it. Where none
-	// was installed, none is added.
-	if err := completion.Refresh("", completionTree()); err != nil {
+	// The completion an Agent before 0.2.16 installed lists that build's
+	// commands; this one's asks the installed build. Where none was installed,
+	// none is added.
+	if err := completion.Refresh("", service.BinaryPath); err != nil {
 		logger.Warn("refreshing the shell completion", "err", err)
 	}
 	// So key generation is reported in the same format as everything else the

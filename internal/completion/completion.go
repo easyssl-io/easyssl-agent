@@ -1,6 +1,11 @@
-// Package completion writes the shell completion of `easyssl-agent` for bash,
-// zsh and fish: the scripts, made from the commands the CLI dispatches, and
-// the files that put them where each shell's own completion looks.
+// Package completion is the tab completion of `easyssl-agent` for bash, zsh
+// and fish: a script for each shell, the files that put them where its own
+// completion looks, and what to offer for a command line.
+//
+// The scripts hold no command. A shell reads its script once and keeps it for
+// as long as it is open, so one that listed them went on offering an earlier
+// build's after an update. Each Tab instead runs the installed build
+// (`Subcommand`), which answers with what it takes.
 //
 // It completes command words and flags only. Values such as Plugin names or
 // Encryption password names live in the Agent's root-only state, which a
@@ -14,7 +19,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/easyssl-io/easyssl-agent/internal/atomicfile"
@@ -24,128 +28,86 @@ import (
 const Command = "easyssl-agent"
 
 // Tree is what completion offers after each command path: the words of a
-// group ("" is the top level), and the flags of a command that runs.
+// group ("" is the top level), the values a command's argument takes when they
+// are a fixed few, and the flags of a command that runs.
 type Tree struct {
-	Words map[string][]string
-	Flags map[string][]string
+	Words  map[string][]string
+	Values map[string][]string
+	Flags  map[string][]string
 }
 
-// Shells are the shells a script is made for.
-var Shells = []string{"bash", "zsh", "fish"}
+// Subcommand is what the scripts run on Tab, with the words typed after
+// `easyssl-agent` up to the cursor, the last one being the word completed,
+// which may be empty. Scripts already loaded in open shells call it, so it and
+// its arguments stay as they are.
+const Subcommand = "__complete"
 
-// Script is the completion script for shell, or an error for a shell it has
-// none for.
-func Script(shell string, t Tree) (string, error) {
-	switch shell {
-	case "bash":
-		return bash(t), nil
-	case "zsh":
-		return zsh(t), nil
-	case "fish":
-		return fish(t), nil
+// Offer is what completes the last of words, sorted as the tree holds them: a
+// group's words or an argument's values right after the command, and otherwise
+// a command's flags anywhere after it. Flags already given do not count as part of the command.
+func (t Tree) Offer(words []string) []string {
+	if len(words) == 0 {
+		return nil
 	}
-	return "", fmt.Errorf("no completion for shell %q", shell)
-}
-
-// cases is each path with what it offers, in a stable order: a group's words
-// for that path exactly, and a command's flags for that path followed by its
-// arguments (leaf true).
-type entry struct {
-	path    string
-	offered []string
-	leaf    bool
-}
-
-func entries(t Tree) []entry {
-	var out []entry
-	for p, w := range t.Words {
-		out = append(out, entry{p, w, false})
-	}
-	for p, f := range t.Flags {
-		if len(f) > 0 {
-			out = append(out, entry{p, f, true})
+	last := len(words) - 1
+	var path []string
+	for _, w := range words[:last] {
+		if !strings.HasPrefix(w, "-") {
+			path = append(path, w)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].path < out[j].path })
+	at := strings.Join(path, " ")
+	offered, found := t.Words[at]
+	if !found {
+		offered, found = t.Values[at]
+	}
+	for n := len(path); !found && n > 0 && offered == nil; n-- {
+		offered = t.Flags[strings.Join(path[:n], " ")]
+	}
+	var out []string
+	for _, o := range offered {
+		if strings.HasPrefix(o, words[last]) {
+			out = append(out, o)
+		}
+	}
 	return out
 }
 
-const header = "# Shell completion for " + Command + ", written by " + Command + ".\n" +
-	"# `sudo " + Command + " config completion remove` deletes it.\n"
-
-func bash(t Tree) string {
-	var b strings.Builder
-	b.WriteString(header)
-	b.WriteString(`_easyssl_agent() {
-  local cur=${COMP_WORDS[COMP_CWORD]} p="" i w offered=""
-  for ((i = 1; i < COMP_CWORD; i++)); do
-    w=${COMP_WORDS[i]}
-    [[ $w == -* ]] && continue
-    p="${p:+$p }$w"
-  done
-  case "$p" in
-`)
-	for _, e := range entries(t) {
-		pat := fmt.Sprintf("%q", e.path)
-		if e.leaf {
-			pat += "|" + fmt.Sprintf("%q", e.path+" ") + "*"
-		}
-		fmt.Fprintf(&b, "    %s) offered=%q ;;\n", pat, strings.Join(e.offered, " "))
+// Script is the completion script for shell, which asks the Agent at binary,
+// or an error for a shell it has none for.
+func Script(shell, binary string) (string, error) {
+	body, ok := map[string]string{"bash": bash, "zsh": zsh, "fish": fish}[shell]
+	if !ok {
+		return "", fmt.Errorf("no completion for shell %q", shell)
 	}
-	b.WriteString(`  esac
-  COMPREPLY=($(compgen -W "$offered" -- "$cur"))
-}
-complete -F _easyssl_agent ` + Command + "\n")
-	return b.String()
+	return strings.NewReplacer("{command}", Command, "{ask}", binary+" "+Subcommand).Replace(body), nil
 }
 
-func zsh(t Tree) string {
-	var b strings.Builder
-	b.WriteString("#compdef " + Command + "\n" + header)
-	// zsh ties "path" to PATH, so the command path is "p".
-	b.WriteString(`local p="" w
-local -a offered
-for w in ${words[2,CURRENT-1]}; do
-  [[ $w == -* ]] && continue
-  p="${p:+$p }$w"
-done
-case "$p" in
-`)
-	for _, e := range entries(t) {
-		pat := fmt.Sprintf("%q", e.path)
-		if e.leaf {
-			pat += "|" + fmt.Sprintf("%q", e.path+" ") + "*"
-		}
-		fmt.Fprintf(&b, "  %s) offered=(%s) ;;\n", pat, strings.Join(e.offered, " "))
-	}
-	b.WriteString("esac\ncompadd -a offered\n")
-	return b.String()
-}
+const header = `# Shell completion for {command}, written by {command}.
+# It asks the installed {command} on every Tab, so it needs no change on update.
+# ` + "`sudo {command} config completion remove`" + ` deletes it.
+`
 
-func fish(t Tree) string {
-	var b strings.Builder
-	b.WriteString(header)
-	b.WriteString(`function __easyssl_agent_offered
-    set -l p
-    for w in (commandline -opc)[2..-1]
-        string match -q -- '-*' $w; and continue
-        set -a p $w
-    end
-    switch (string join ' ' $p)
-`)
-	for _, e := range entries(t) {
-		pats := fmt.Sprintf("%q", e.path)
-		if e.leaf {
-			pats += " " + fmt.Sprintf("%q", e.path+" *")
-		}
-		fmt.Fprintf(&b, "        case %s\n            printf '%%s\\n' %s\n", pats, strings.Join(e.offered, " "))
-	}
-	b.WriteString(`    end
+// What is offered has no spaces or glob characters, so bash may split it. An
+// Agent since uninstalled offers nothing and says nothing.
+const bash = header + `_easyssl_agent() {
+  COMPREPLY=($({ask} "${COMP_WORDS[@]:1:COMP_CWORD-1}" "${COMP_WORDS[COMP_CWORD]}" 2>/dev/null))
+}
+complete -F _easyssl_agent {command}
+`
+
+const zsh = "#compdef {command}\n" + header + `local -a offered
+offered=(${(f)"$({ask} "${(@)words[2,CURRENT-1]}" "$PREFIX" 2>/dev/null)"})
+compadd -a offered
+`
+
+const fish = header + `function __easyssl_agent_offered
+    set -l given (commandline -opc)
+    set -l cur (commandline -ct)
+    {ask} $given[2..-1] "$cur" 2>/dev/null
 end
-complete -c ` + Command + ` -f -a '(__easyssl_agent_offered)'
-`)
-	return b.String()
-}
+complete -c {command} -f -a '(__easyssl_agent_offered)'
+`
 
 // The directories each shell's own completion reads, under root ("" on a
 // host, a temporary directory in tests). A file is written only where the
@@ -171,7 +133,7 @@ func exists(path string) bool {
 
 // Install writes a script for each shell whose completion is present under
 // root, one file per shell, and returns the files written.
-func Install(root string, t Tree) ([]string, error) {
+func Install(root, binary string) ([]string, error) {
 	var written []string
 	done := map[string]bool{}
 	for _, p := range places {
@@ -179,7 +141,7 @@ func Install(root string, t Tree) ([]string, error) {
 			continue
 		}
 		done[p.shell] = true
-		if err := write(root, p, t); err != nil {
+		if err := write(root, p, binary); err != nil {
 			return written, err
 		}
 		written = append(written, p.path(root))
@@ -187,15 +149,15 @@ func Install(root string, t Tree) ([]string, error) {
 	return written, nil
 }
 
-// Refresh rewrites the files already in place with this build's scripts, so
-// a command renamed or removed by an update does not linger; it adds none.
-func Refresh(root string, t Tree) error {
+// Refresh rewrites the files already in place that are not this build's, such
+// as those of an Agent before 0.2.16, which listed its commands; it adds none.
+func Refresh(root, binary string) error {
 	var errs []error
 	for _, p := range places {
 		if !exists(p.path(root)) {
 			continue
 		}
-		if err := write(root, p, t); err != nil {
+		if err := write(root, p, binary); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -219,8 +181,8 @@ func Remove(root string) ([]string, error) {
 	return removed, errors.Join(errs...)
 }
 
-func write(root string, p place, t Tree) error {
-	s, err := Script(p.shell, t)
+func write(root string, p place, binary string) error {
+	s, err := Script(p.shell, binary)
 	if err != nil {
 		return err
 	}

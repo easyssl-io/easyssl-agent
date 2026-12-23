@@ -8,6 +8,8 @@ import (
 
 	"github.com/easyssl-io/easyssl-agent/internal/completion"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
+	"github.com/easyssl-io/easyssl-agent/internal/service"
+	"github.com/easyssl-io/easyssl-contract/l10n"
 )
 
 // commandTree is every command word main dispatches, for shell completion and
@@ -26,7 +28,10 @@ var commandTree = map[string][]string{
 // completionTree is commandTree with each command's flags, read from the flag
 // sets the commands parse with, so completion offers what this build takes.
 func completionTree() completion.Tree {
-	t := completion.Tree{Words: commandTree, Flags: map[string][]string{}}
+	t := completion.Tree{Words: commandTree, Flags: map[string][]string{}, Values: map[string][]string{
+		"config language":    l10n.Supported(),
+		"config auto-update": {"on", "off"},
+	}}
 	flags := map[string]func() *flag.FlagSet{"version": func() *flag.FlagSet { fs, _, _ := versionFlags(); return fs }}
 	for k, v := range commandFlags {
 		flags[k] = v
@@ -39,6 +44,15 @@ func completionTree() completion.Tree {
 		t.Flags[path] = names
 	}
 	return t
+}
+
+// cmdComplete answers a Tab in the shell (completion.Subcommand): what this
+// build offers there, one to a line. It reads nothing on the host, so it needs
+// no root.
+func cmdComplete(words []string) {
+	for _, o := range completionTree().Offer(words) {
+		fmt.Println(o)
+	}
 }
 
 // cmdCompletion installs, removes or prints the shell completion.
@@ -64,7 +78,7 @@ func cmdCompletion(args []string) error {
 		}
 		return err
 	case "bash", "zsh", "fish":
-		s, err := completion.Script(args[0], completionTree())
+		s, err := completion.Script(args[0], service.BinaryPath)
 		if err != nil {
 			return err
 		}
@@ -78,7 +92,7 @@ func cmdCompletion(args []string) error {
 // installCompletion writes the completion for each shell present on this host
 // and says which files it wrote, or that no shell's completion was found.
 func installCompletion() error {
-	written, err := completion.Install("", completionTree())
+	written, err := completion.Install("", service.BinaryPath)
 	for _, p := range written {
 		fmt.Println(msg.T("completion.installed", "✓ Shell completion installed: {path}", "path", p))
 	}

@@ -10,47 +10,62 @@ import (
 )
 
 var tree = Tree{
-	Words: map[string][]string{"": {"plugin", "version"}, "plugin": {"install", "list"}},
-	Flags: map[string][]string{"plugin install": {"--yes"}, "plugin list": nil, "version": {"--contract", "--contracts"}},
+	Words:  map[string][]string{"": {"plugin", "version"}, "plugin": {"install", "list"}},
+	Values: map[string][]string{"color": {"blue", "red"}},
+	Flags:  map[string][]string{"plugin install": {"--yes"}, "plugin list": nil, "version": {"--contract", "--contracts"}},
 }
 
-// complete runs the bash script on a command line as bash-completion would,
-// the cursor on its last word.
-func complete(t *testing.T, line ...string) []string {
-	t.Helper()
+var offerCases = []struct {
+	line []string
+	want []string
+}{
+	{[]string{""}, []string{"plugin", "version"}},
+	{[]string{"pl"}, []string{"plugin"}},
+	{[]string{"plugin", ""}, []string{"install", "list"}},
+	{[]string{"plugin", "install", "--"}, []string{"--yes"}},
+	// A flag given earlier does not move the path; an argument after the
+	// command still gets its flags.
+	{[]string{"--x", "plugin", "install", "nginx", ""}, []string{"--yes"}},
+	{[]string{"version", "--contract"}, []string{"--contract", "--contracts"}},
+	{[]string{"plugin", "list", ""}, nil},
+	{[]string{"color", ""}, []string{"blue", "red"}},
+	{[]string{"color", "r"}, []string{"red"}},
+	{[]string{"color", "red", ""}, nil},
+	{[]string{"nothing", ""}, nil},
+}
+
+func TestOffersWordsThenFlags(t *testing.T) {
+	for _, c := range offerCases {
+		if got := tree.Offer(c.line); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%q: got %q, want %q", c.line, got, c.want)
+		}
+	}
+}
+
+// A shell that loaded the script before an update offers the new build's
+// commands after it: the script asks the binary each time, passing the words
+// up to the cursor, an empty last one included.
+func TestAnOpenBashFollowsAnUpdate(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
-	s, _ := Script("bash", tree)
-	words := `"` + strings.Join(line, `" "`) + `"`
-	cmd := exec.Command("bash", "--norc", "-c", s+"\nCOMP_WORDS=("+words+"); COMP_CWORD=$((${#COMP_WORDS[@]}-1)); _easyssl_agent; printf '%s\\n' \"${COMPREPLY[@]}\"")
-	cmd.Env = []string{"HISTFILE=", "PATH=" + os.Getenv("PATH")}
-	out, err := cmd.Output()
+	bin := filepath.Join(t.TempDir(), "agent")
+	build := func(answer string) string {
+		return "printf '%s\\n' '#!/bin/sh' " + `'printf "%s" "$#:$1:$2:$3:" >&2; echo ` + answer + `' > ` + bin + "; chmod +x " + bin + "\n"
+	}
+	s, err := Script("bash", bin)
 	if err != nil {
-		t.Fatalf("bash: %v", err)
+		t.Fatal(err)
 	}
-	return strings.Fields(string(out))
-}
-
-func TestBashCompletesWordsThenFlags(t *testing.T) {
-	cases := []struct {
-		line []string
-		want []string
-	}{
-		{[]string{"easyssl-agent", ""}, []string{"plugin", "version"}},
-		{[]string{"easyssl-agent", "pl"}, []string{"plugin"}},
-		{[]string{"easyssl-agent", "plugin", ""}, []string{"install", "list"}},
-		{[]string{"easyssl-agent", "plugin", "install", "--"}, []string{"--yes"}},
-		// A flag given earlier does not move the path; an argument after the
-		// command still gets its flags.
-		{[]string{"easyssl-agent", "--x", "plugin", "install", "nginx", ""}, []string{"--yes"}},
-		{[]string{"easyssl-agent", "version", "--contract"}, []string{"--contract", "--contracts"}},
-		{[]string{"easyssl-agent", "nothing", ""}, nil},
+	tab := "COMP_WORDS=(easyssl-agent plugins ''); COMP_CWORD=2; _easyssl_agent; echo \"${COMPREPLY[*]}\"\n"
+	cmd := exec.Command("bash", "--norc", "-c", s+tab+build("old")+tab+build(`"new $# $1 [$3]"`)+tab)
+	cmd.Env = []string{"HISTFILE=", "PATH=" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash: %v\n%s", err, out)
 	}
-	for _, c := range cases {
-		if got := complete(t, c.line...); strings.Join(got, " ") != strings.Join(c.want, " ") {
-			t.Errorf("%q: got %q, want %q", c.line, got, c.want)
-		}
+	if want := "\nold\nnew 3 __complete []\n"; string(out) != want {
+		t.Errorf("before the Agent is there, with one build, then another: %q, want %q", out, want)
 	}
 }
 
@@ -60,7 +75,7 @@ func TestZshAndFishScriptsParse(t *testing.T) {
 			t.Logf("no %s", shell)
 			continue
 		}
-		s, _ := Script(shell, tree)
+		s, _ := Script(shell, "/usr/local/bin/easyssl-agent")
 		f := filepath.Join(t.TempDir(), "s")
 		if err := os.WriteFile(f, []byte(s), 0o644); err != nil {
 			t.Fatal(err)
@@ -78,7 +93,7 @@ func TestInstallOnlyWhereTheShellIsPresentThenRefreshAndRemove(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	written, err := Install(root, tree)
+	written, err := Install(root, "/bin/a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,17 +105,18 @@ func TestInstallOnlyWhereTheShellIsPresentThenRefreshAndRemove(t *testing.T) {
 		t.Fatalf("written %q, want %q", written, want)
 	}
 
-	// Refresh rewrites what is there with the new commands and adds nothing,
-	// even for a shell present now.
+	// Refresh replaces what an earlier build left and adds nothing, even for a
+	// shell present now.
 	if err := os.MkdirAll(filepath.Join(root, "/usr/share/fish"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	newer := Tree{Words: map[string][]string{"": {"status"}}}
-	if err := Refresh(root, newer); err != nil {
+	if err := os.WriteFile(want[0], []byte("an earlier build's list"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(want[0])
-	if !strings.Contains(string(b), `offered="status"`) || strings.Contains(string(b), "plugin") {
+	if err := Refresh(root, "/bin/a"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(want[0]); !strings.Contains(string(b), "/bin/a "+Subcommand) || strings.Contains(string(b), "earlier") {
 		t.Fatalf("not refreshed:\n%s", b)
 	}
 	if exists(filepath.Join(root, "/usr/share/fish/vendor_completions.d/easyssl-agent.fish")) {
@@ -114,7 +130,7 @@ func TestInstallOnlyWhereTheShellIsPresentThenRefreshAndRemove(t *testing.T) {
 }
 
 func TestInstallWithNoShellCompletionWritesNothing(t *testing.T) {
-	written, err := Install(t.TempDir(), tree)
+	written, err := Install(t.TempDir(), "/bin/a")
 	if err != nil || len(written) != 0 {
 		t.Fatalf("written %q, %v", written, err)
 	}
