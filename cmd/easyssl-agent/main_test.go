@@ -249,3 +249,21 @@ func TestLanguageHelpAndCompletionNameTheCodes(t *testing.T) {
 		}
 	}
 }
+
+// `update --auto` is the service's: it parses, and neither the help nor the
+// completion offers it.
+func TestUpdateAutoIsHidden(t *testing.T) {
+	var b strings.Builder
+	fs, _, _, _, auto := updateFlags()
+	fs.SetOutput(&b)
+	fs.Usage()
+	if strings.Contains(b.String(), "-auto") || !strings.Contains(b.String(), "-check") {
+		t.Errorf("help:\n%s", b.String())
+	}
+	if got := strings.Join(completionTree().Offer([]string{"update", "--"}), " "); got != "--agent-only --check --yes" {
+		t.Errorf("completion offers %q", got)
+	}
+	if err := fs.Parse([]string{"--auto"}); err != nil || !*auto {
+		t.Errorf("--auto = %v, %v", *auto, err)
+	}
+}

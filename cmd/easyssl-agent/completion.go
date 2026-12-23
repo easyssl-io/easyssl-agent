@@ -39,7 +39,11 @@ func completionTree() completion.Tree {
 	delete(flags, "run")
 	for path, f := range flags {
 		var names []string
-		f().VisitAll(func(fl *flag.Flag) { names = append(names, "--"+fl.Name) })
+		f().VisitAll(func(fl *flag.Flag) {
+			if !hidden(fl) {
+				names = append(names, "--"+fl.Name)
+			}
+		})
 		sort.Strings(names)
 		t.Flags[path] = names
 	}

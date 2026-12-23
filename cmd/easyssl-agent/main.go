@@ -226,15 +226,26 @@ func writeHelp(fs *flag.FlagSet, usage, summary string) {
 	w := fs.Output()
 	fmt.Fprintln(w, usage)
 	fmt.Fprintln(w, summary)
-	flags := 0
-	fs.VisitAll(func(*flag.Flag) { flags++ })
+	shown, flags := flag.NewFlagSet(fs.Name(), flag.ContinueOnError), 0
+	shown.SetOutput(w)
+	fs.VisitAll(func(f *flag.Flag) {
+		if !hidden(f) {
+			shown.Var(f.Value, f.Name, f.Usage)
+			shown.Lookup(f.Name).DefValue = f.DefValue
+			flags++
+		}
+	})
 	if flags == 0 {
 		return
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, msg.T("main.flags_heading", "Flags:"))
-	fs.PrintDefaults()
+	shown.PrintDefaults()
 }
+
+// hidden reports whether a flag is left out of the help and the completion:
+// one defined with no usage, which only the service passes.
+func hidden(f *flag.Flag) bool { return f.Usage == "" }
 
 // rootPreflight refuses every operational command before it parses flags, reads
 // a path, or contacts the Server. All Agent state is under a root-only

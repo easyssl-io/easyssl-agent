@@ -448,7 +448,9 @@ func updateFlags() (fs *flag.FlagSet, yes *bool, check *bool, agentOnly *bool, a
 	yes = fs.Bool("yes", false, msg.T("update.flag.yes", "update without the confirmation prompt"))
 	check = fs.Bool("check", false, msg.T("update.flag.check", "only say what would be updated"))
 	agentOnly = fs.Bool("agent-only", false, msg.T("update.flag.agent_only", "update the Agent and leave the Plugins as they are"))
-	auto = fs.Bool("auto", false, msg.T("update.flag.auto", "update as the service does every night: without asking, and leaving alone builds that were rolled back"))
+	// What the service runs every night (runAutoUpdates): without asking, and
+	// leaving alone builds that were rolled back. No usage, so it is hidden.
+	auto = fs.Bool("auto", false, "")
 	return
 }
 

@@ -489,7 +489,6 @@
   "status.last_update.rolled_back": "{at}: revertida, {detail}",
   "status.last_update.failed": "{at}: falló, {detail}",
   "update.changed.agent": "Agente {current} → {offered}",
-  "update.flag.auto": "actualiza como lo hace el servicio cada noche: sin preguntar y sin volver a probar versiones que se revirtieron",
   "update.not_run": "la actualización no se pudo ejecutar: {err}",
   "update.record_failed": "guardando cómo terminó la actualización: {err}",
   "update.skipped": "Estas versiones ya se revirtieron antes, así que no se vuelven a probar hasta que el Servidor ofrezca otras."
