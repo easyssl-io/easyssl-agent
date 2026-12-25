@@ -15,6 +15,8 @@ name it was installed with until the installer runs there again and offers the
 new one, which it does only when it is asked to: the default is no, or
 `--rename` without a terminal. The installer refuses a name that another program
 or service of the host has, and a host whose Agent belongs to another brand.
+If a reboot cuts the renaming short, the Agent under the new name waits while the
+one under the earlier name is still installed, so the two never run at once.
 
 The install command's variables no longer start with `EASYSSL_`:
 `REGISTRATION_KEY`, `REACTIVATION_TOKEN`, `AGENT_NAME`, `AGENT_LANG` and

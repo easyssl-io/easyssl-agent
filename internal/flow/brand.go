@@ -135,8 +135,9 @@ func offerRename(t *terminal, cfg *identity.Config, wanted string, confirmed boo
 
 // rename moves this host's Agent to another command. Each step leaves an Agent
 // that starts at boot, and the configuration says the new name only once the
-// old service is gone, so a run cut short is completed by the next one. The
-// caller starts the service.
+// old service is gone, so a run cut short is completed by the next one, and
+// until then the new service waits if a reboot starts both (waitForRename in
+// cmd/easyssl-agent). The caller starts the service.
 func rename(cfg *identity.Config, wanted string) error {
 	changingHost()
 	from := brand.Current()

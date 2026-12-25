@@ -469,9 +469,43 @@ func cmdLanguage(args []string) error {
 	return nil
 }
 
+// unfinishedRename reports whether this process is the new service of a rename
+// cut short, as by a reboot, before the old one was removed: started as another
+// command than the configuration's, whose service is installed too and starts
+// at boot as this one does. Two running would do every command twice.
+func unfinishedRename(executable, configured string, configuredInstalled func() bool) bool {
+	return executable != "" && executable != configured && configuredInstalled()
+}
+
+// waitForRename holds this process while unfinished, since the old service does
+// the work until the installer is run again. It waits rather than exits because
+// most init systems would start it again at once. An error is ctx's.
+func waitForRename(ctx context.Context, every time.Duration, unfinished func() bool) error {
+	for first := true; unfinished(); first = false {
+		if first {
+			agentLogger().Warn("not running: this host's Agent was being renamed, and its service under the earlier name is still installed",
+				"service", brand.Command(), "next", "run the installer again to finish the rename")
+			sdnotify.Ready()
+			sdnotify.Status("Waiting: " + brand.Command() + " is still installed. Run the installer again to finish renaming it.")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(every):
+		}
+	}
+	return nil
+}
+
 func cmdRun(ctx context.Context, args []string) error {
 	fs := runFlags()
 	_ = fs.Parse(args)
+	if waitForRename(ctx, 10*time.Second, func() bool {
+		brand.Use(hostBrand())
+		return unfinishedRename(brand.Executable(), brand.Command(), service.Installed)
+	}) != nil {
+		return nil
+	}
 	cfg, err := identity.LoadConfig()
 	if err != nil {
 		return stateError("run", err)
