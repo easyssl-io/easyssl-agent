@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.3.1",
+    "date": "2026-12-25",
+    "contractVersion": "0.2.10",
+    "builds": [
+      {
+        "os": "linux",
+        "arch": "amd64",
+        "sha256": "41320ebe391dc1d7295f6eba08c695638a3a720dc67921a1e1c21a93284ef6c1"
+      },
+      {
+        "os": "linux",
+        "arch": "arm64",
+        "sha256": "d2b37edf6e5fc3943791a43d9b717108db9141caf60e61d3d7805013e0bb0582"
+      }
+    ]
+  },
+  {
     "version": "0.3.0",
     "date": "2026-12-23",
     "contractVersion": "0.2.9",
