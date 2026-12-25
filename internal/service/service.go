@@ -22,29 +22,23 @@ package service
 
 import (
 	"fmt"
-	"github.com/easyssl-io/easyssl-contract/wire"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 )
 
-// BinaryPath is where the installer places the Agent binary, which uninstall
-// removes last.
-const BinaryPath = wire.AgentBinaryPath
-
-const (
-	name    = "easyssl-agent"
-	logPath = "/var/log/easyssl-agent.log"
-)
+// logPath is where the Agent's output goes outside systemd and runit.
+func logPath() string { return "/var/log/" + brand.Command() + ".log" }
 
 var ErrNotRoot = msg.Err.T("service.not_root", "must run as root to manage the Agent's service")
 
 // ErrUnsupportedInit is returned on a host whose init system is none of the
 // five. The Agent still runs there, under whatever the operator uses.
-var ErrUnsupportedInit = msg.Err.T("service.unsupported_init", "this host's init system is not systemd, OpenRC, runit, sysvinit or BusyBox init, so the Agent cannot install its service; run `{binary} run` under the supervisor this host uses", "binary", BinaryPath)
+var ErrUnsupportedInit = msg.Err.T("service.unsupported_init", "this host's init system is not systemd, OpenRC, runit, sysvinit or BusyBox init, so the Agent cannot install its service; run `/usr/local/bin/{agentCommand} run` under the supervisor this host uses")
 
 type file struct {
 	path    string

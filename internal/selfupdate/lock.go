@@ -15,7 +15,7 @@ import (
 const LockHeldEnv = "EASYSSL_UPDATE_LOCK_HELD"
 
 // ErrLocked: another update holds the lock.
-var ErrLocked = msg.Err.T("update.locked", "another `easyssl-agent update` or `plugins update` is running on this host; run this again once it ends")
+var ErrLocked = msg.Err.T("update.locked", "another `{agentCommand} update` or `plugins update` is running on this host; run this again once it ends")
 
 // Lock takes the host's update lock at path, refusing at once while another
 // `update` or `plugins update` holds it, and returns the function that

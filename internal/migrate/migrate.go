@@ -144,7 +144,7 @@ func Run(ctx context.Context, opts Options) error {
 		// certificates only as warnings, so none of them reaches this
 		// command until the Plugin is reinstalled.
 		if !plugincontract.AtLeast(o.Describe.ContractVersion, plugincontract.RelocateSince) {
-			s.say(msg.T("migrate.plugin_too_old", "The {plugin} Plugin was built against contract {version}, older than {since}, so its certificates cannot be moved: reinstall it with `easyssl-agent plugins install {plugin}`, then run this command again.",
+			s.say(msg.T("migrate.plugin_too_old", "The {plugin} Plugin was built against contract {version}, older than {since}, so its certificates cannot be moved: reinstall it with `{agentCommand} plugins install {plugin}`, then run this command again.",
 				"plugin", o.ID, "version", o.Describe.ContractVersion, "since", plugincontract.RelocateSince))
 		}
 	}
@@ -303,7 +303,7 @@ func (s *session) decide(it *item) (group, []string) {
 	desc := it.obs.Describe
 	if !plugincontract.AtLeast(desc.ContractVersion, plugincontract.RelocateSince) {
 		return cannotMove, []string{msg.T("migrate.cannot.old_plugin",
-			"Its {plugin} Plugin {version} cannot change its configuration. Install the current one with `sudo easyssl-agent plugins install {plugin}` and run this command again.",
+			"Its {plugin} Plugin {version} cannot change its configuration. Install the current one with `sudo {agentCommand} plugins install {plugin}` and run this command again.",
 			"plugin", it.obs.ID, "version", desc.Version)}
 	}
 	if len(it.target.References) == 0 {

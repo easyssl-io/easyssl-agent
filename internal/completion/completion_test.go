@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 )
 
 var tree = Tree{
@@ -133,5 +135,26 @@ func TestInstallWithNoShellCompletionWritesNothing(t *testing.T) {
 	written, err := Install(t.TempDir(), "/bin/a")
 	if err != nil || len(written) != 0 {
 		t.Fatalf("written %q, %v", written, err)
+	}
+}
+
+// Under a brand the shell function, the command it completes and the file all
+// follow the Agent's command.
+func TestScriptsFollowTheBrand(t *testing.T) {
+	brand.Use(brand.Names{Command: "gossl-agent"})
+	t.Cleanup(func() { brand.Use(brand.Names{}) })
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		s, err := Script(shell, brand.BinaryPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(s, "easyssl") || !strings.Contains(s, "gossl-agent") || strings.Contains(s, "{function}") {
+			t.Errorf("%s:\n%s", shell, s)
+		}
+	}
+	for _, p := range places() {
+		if !strings.Contains(p.name, "gossl-agent") {
+			t.Errorf("%s writes %s", p.shell, p.name)
+		}
 	}
 }

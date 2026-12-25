@@ -1,4 +1,4 @@
-// Package completion is the tab completion of `easyssl-agent` for bash, zsh
+// Package completion is the tab completion of the Agent's command for bash, zsh
 // and fish: a script for each shell, the files that put them where its own
 // completion looks, and what to offer for a command line.
 //
@@ -22,10 +22,8 @@ import (
 	"strings"
 
 	"github.com/easyssl-io/easyssl-agent/internal/atomicfile"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 )
-
-// Command is the name the scripts complete.
-const Command = "easyssl-agent"
 
 // Tree is what completion offers after each command path: the words of a
 // group ("" is the top level), the values a command's argument takes when they
@@ -37,7 +35,7 @@ type Tree struct {
 }
 
 // Subcommand is what the scripts run on Tab, with the words typed after
-// `easyssl-agent` up to the cursor, the last one being the word completed,
+// the command up to the cursor, the last one being the word completed,
 // which may be empty. Scripts already loaded in open shells call it, so it and
 // its arguments stay as they are.
 const Subcommand = "__complete"
@@ -76,11 +74,12 @@ func (t Tree) Offer(words []string) []string {
 // Script is the completion script for shell, which asks the Agent at binary,
 // or an error for a shell it has none for.
 func Script(shell, binary string) (string, error) {
+	command := brand.Command()
 	body, ok := map[string]string{"bash": bash, "zsh": zsh, "fish": fish}[shell]
 	if !ok {
 		return "", fmt.Errorf("no completion for shell %q", shell)
 	}
-	return strings.NewReplacer("{command}", Command, "{ask}", binary+" "+Subcommand).Replace(body), nil
+	return strings.NewReplacer("{command}", command, "{function}", strings.ReplaceAll(command, "-", "_"), "{ask}", binary+" "+Subcommand).Replace(body), nil
 }
 
 const header = `# Shell completion for {command}, written by {command}.
@@ -90,10 +89,10 @@ const header = `# Shell completion for {command}, written by {command}.
 
 // What is offered has no spaces or glob characters, so bash may split it. An
 // Agent since uninstalled offers nothing and says nothing.
-const bash = header + `_easyssl_agent() {
+const bash = header + `_{function}() {
   COMPREPLY=($({ask} "${COMP_WORDS[@]:1:COMP_CWORD-1}" "${COMP_WORDS[COMP_CWORD]}" 2>/dev/null))
 }
-complete -F _easyssl_agent {command}
+complete -F _{function} {command}
 `
 
 const zsh = "#compdef {command}\n" + header + `local -a offered
@@ -101,12 +100,12 @@ offered=(${(f)"$({ask} "${(@)words[2,CURRENT-1]}" "$PREFIX" 2>/dev/null)"})
 compadd -a offered
 `
 
-const fish = header + `function __easyssl_agent_offered
+const fish = header + `function __{function}_offered
     set -l given (commandline -opc)
     set -l cur (commandline -ct)
     {ask} $given[2..-1] "$cur" 2>/dev/null
 end
-complete -c {command} -f -a '(__easyssl_agent_offered)'
+complete -c {command} -f -a '(__{function}_offered)'
 `
 
 // The directories each shell's own completion reads, under root ("" on a
@@ -117,11 +116,14 @@ type place struct {
 	shell, present, dir, name string
 }
 
-var places = []place{
-	{"bash", "/usr/share/bash-completion", "/usr/share/bash-completion/completions", Command},
-	{"zsh", "/usr/share/zsh/vendor-completions", "/usr/share/zsh/vendor-completions", "_" + Command},
-	{"zsh", "/usr/share/zsh/site-functions", "/usr/share/zsh/site-functions", "_" + Command},
-	{"fish", "/usr/share/fish", "/usr/share/fish/vendor_completions.d", Command + ".fish"},
+func places() []place {
+	command := brand.Command()
+	return []place{
+		{"bash", "/usr/share/bash-completion", "/usr/share/bash-completion/completions", command},
+		{"zsh", "/usr/share/zsh/vendor-completions", "/usr/share/zsh/vendor-completions", "_" + command},
+		{"zsh", "/usr/share/zsh/site-functions", "/usr/share/zsh/site-functions", "_" + command},
+		{"fish", "/usr/share/fish", "/usr/share/fish/vendor_completions.d", command + ".fish"},
+	}
 }
 
 func (p place) path(root string) string { return filepath.Join(root, p.dir, p.name) }
@@ -136,7 +138,7 @@ func exists(path string) bool {
 func Install(root, binary string) ([]string, error) {
 	var written []string
 	done := map[string]bool{}
-	for _, p := range places {
+	for _, p := range places() {
 		if done[p.shell] || !exists(filepath.Join(root, p.present)) {
 			continue
 		}
@@ -153,7 +155,7 @@ func Install(root, binary string) ([]string, error) {
 // as those of an Agent before 0.3.0, which listed its commands; it adds none.
 func Refresh(root, binary string) error {
 	var errs []error
-	for _, p := range places {
+	for _, p := range places() {
 		if !exists(p.path(root)) {
 			continue
 		}
@@ -169,7 +171,7 @@ func Refresh(root, binary string) error {
 func Remove(root string) ([]string, error) {
 	var removed []string
 	var errs []error
-	for _, p := range places {
+	for _, p := range places() {
 		err := os.Remove(p.path(root))
 		switch {
 		case err == nil:

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/autoupdate"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/buildinfo"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/inventory"
@@ -80,7 +81,7 @@ func cmdUpdate(ctx context.Context, args []string) error {
 	}
 	if record, ok := recordUpdate(prev, res, err, *auto, ctx.Err() != nil, time.Now()); ok {
 		if serr := autoupdate.Save(record); serr != nil {
-			fmt.Fprintln(os.Stderr, "easyssl-agent: "+msg.T("update.record_failed", "recording how the update ended: {err}", "err", serr))
+			fmt.Fprintln(os.Stderr, brand.Command()+": "+msg.T("update.record_failed", "recording how the update ended: {err}", "err", serr))
 		}
 	}
 	return err
@@ -110,7 +111,7 @@ func update(ctx context.Context, skip string, yes, check, agentOnly, auto bool) 
 	if err != nil {
 		return none, msg.Err.T("plugin.install.catalog_failed", "reading the Marketplace catalog: {err}", "err", err)
 	}
-	digest, err := digestOf(service.BinaryPath)
+	digest, err := digestOf(brand.BinaryPath())
 	if err != nil {
 		return none, err
 	}
@@ -231,7 +232,7 @@ func reportInventory(ctx context.Context, api *serverapi.Client, mgr *pluginmgr.
 // anything, an Agent that would refuse a Plugin left on this host. A Plugin
 // whose offered build only the new Agent runs is updated with it.
 func updateAgent(ctx context.Context, api *serverapi.Client, plan selfupdate.Plan, plugins []pluginmgr.PluginUpdate, agentOnly bool) ([]string, error) {
-	staged, err := selfupdate.Stage(ctx, api, plan, service.BinaryPath)
+	staged, err := selfupdate.Stage(ctx, api, plan, brand.BinaryPath())
 	if err != nil {
 		return nil, err
 	}
@@ -259,13 +260,13 @@ func updateAgent(ctx context.Context, api *serverapi.Client, plan selfupdate.Pla
 	if stranded := selfupdate.Strands(accepts, contracts, updating); len(stranded) > 0 {
 		names := strings.Join(stranded, ", ")
 		if agentOnly {
-			return nil, msg.Err.T("update.strands.agent_only", "Agent {version} would refuse {plugins}, built against a contract it no longer speaks, so nothing was changed. Update the Agent and its Plugins together: sudo easyssl-agent update", "version", plan.Offered, "plugins", names)
+			return nil, msg.Err.T("update.strands.agent_only", "Agent {version} would refuse {plugins}, built against a contract it no longer speaks, so nothing was changed. Update the Agent and its Plugins together: sudo {agentCommand} update", "version", plan.Offered, "plugins", names)
 		}
 		return nil, msg.Err.T("update.strands", "Agent {version} would refuse {plugins}, built against a contract it no longer speaks, and the Marketplace offers no build of them it runs, so nothing was changed", "version", plan.Offered, "plugins", names)
 	}
 	// The Agent goes last: until it is replaced, running `update` again after a
 	// kill still finds an update to complete.
-	replacements = append(replacements, selfupdate.Replacement{Path: service.BinaryPath, Staged: staged})
+	replacements = append(replacements, selfupdate.Replacement{Path: brand.BinaryPath(), Staged: staged})
 	var restarted time.Time
 	start := func() error {
 		restarted = time.Now()
@@ -392,7 +393,7 @@ func printPluginPlan(plugins []pluginmgr.PluginUpdate) {
 			fmt.Println(msg.T("update.plugin.needs_agent", "Plugin {plugin}: {current}, left as it is; the Marketplace's {offered} is built against contract {contract}, which this Agent does not run (it runs {accepted}), so it needs a newer Agent",
 				"plugin", p.ID, "current", orUnknown(p.Current), "offered", p.Offered, "contract", p.OfferedContract, "accepted", strings.Join(pluginmgr.AcceptedContracts(), ", ")))
 		case pluginmgr.UpdateOlder:
-			fmt.Println(msg.T("update.plugin.older", "Plugin {plugin}: {current}, newer than the Marketplace's {offered}, left as it is; `sudo easyssl-agent plugins update --allow-downgrade {plugin}` installs it", "plugin", p.ID, "current", p.Current, "offered", p.Offered))
+			fmt.Println(msg.T("update.plugin.older", "Plugin {plugin}: {current}, newer than the Marketplace's {offered}, left as it is; `sudo {agentCommand} plugins update --allow-downgrade {plugin}` installs it", "plugin", p.ID, "current", p.Current, "offered", p.Offered))
 		}
 	}
 }
@@ -432,7 +433,7 @@ func digestOf(path string) (string, error) {
 // check, which reads a help request with them (helpRequested).
 func versionFlags() (fs *flag.FlagSet, contracts *bool, contract *bool) {
 	fs = newFlagSet("version",
-		msg.T("help.version.usage", "usage: easyssl-agent version [flags]"),
+		msg.T("help.version.usage", "usage: {agentCommand} version [flags]"),
 		msg.T("help.version.summary", "Prints this Agent's version."))
 	contracts = fs.Bool("contracts", false, msg.T("version.flag.contracts", "print the contract versions this Agent accepts from a Plugin"))
 	contract = fs.Bool("contract", false, msg.T("version.flag.contract", "print the contract version this Agent speaks"))
@@ -443,7 +444,7 @@ func versionFlags() (fs *flag.FlagSet, contracts *bool, contract *bool) {
 // check, which reads a help request with them (helpRequested).
 func updateFlags() (fs *flag.FlagSet, yes *bool, check *bool, agentOnly *bool, auto *bool) {
 	fs = newFlagSet("update",
-		msg.T("help.update.usage", "usage: easyssl-agent update [flags]"),
+		msg.T("help.update.usage", "usage: {agentCommand} update [flags]"),
 		msg.T("help.update.summary", "Updates the Agent and its Plugins to the builds this Agent's Server offers."))
 	yes = fs.Bool("yes", false, msg.T("update.flag.yes", "update without the confirmation prompt"))
 	check = fs.Bool("check", false, msg.T("update.flag.check", "only say what would be updated"))
@@ -458,7 +459,7 @@ func updateFlags() (fs *flag.FlagSet, yes *bool, check *bool, agentOnly *bool, a
 // check, which reads a help request with them (helpRequested).
 func pluginUpdateFlags() (fs *flag.FlagSet, yes *bool, check *bool, downgrade *bool) {
 	fs = newFlagSet("plugins update",
-		msg.T("help.plugin_update.usage", "usage: easyssl-agent plugins update [<name>...] [flags]"),
+		msg.T("help.plugin_update.usage", "usage: {agentCommand} plugins update [<name>...] [flags]"),
 		msg.T("help.plugin_update.summary", "Updates the installed Plugins, or those named, to the builds this Agent's Server offers."))
 	yes = fs.Bool("yes", false, msg.T("plugin.update.flag.yes", "update without the confirmation prompt"))
 	check = fs.Bool("check", false, msg.T("update.flag.check", "only say what would be updated"))

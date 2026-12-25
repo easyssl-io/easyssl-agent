@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/service"
 	"github.com/easyssl-io/easyssl-contract/wire"
@@ -17,6 +18,10 @@ import (
 
 func Collect() wire.Diagnostics {
 	bin, _ := os.Executable()
+	// An installer that renamed the Agent runs from a file that is gone.
+	if !fileExists(bin) {
+		bin = brand.BinaryPath()
+	}
 	return wire.Diagnostics{
 		Hostname:    hostname(),
 		OS:          osName(),

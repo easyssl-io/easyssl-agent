@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-contract/redact"
 )
 
@@ -158,10 +159,10 @@ func writeTrace(logger *slog.Logger, ex Exchange) {
 			return
 		}
 		traceFile = f
-		fmt.Fprintf(f, "\n=== easySSL Agent plugin trace, opened %s ===\n"+
+		fmt.Fprintf(f, "\n=== %s Agent plugin trace, opened %s ===\n"+
 			"WARNING: this file contains private keys, verbatim, as they were handed to each\n"+
 			"Plugin. It exists because %s is set. Delete it when you are finished.\n\n",
-			time.Now().Format(time.RFC3339), TraceEnv)
+			brand.Product(), time.Now().Format(time.RFC3339), TraceEnv)
 		if logger != nil {
 			logger.Warn("plugin tracing is on; this writes private keys to a file",
 				"path", path, "disable_by", "unsetting "+TraceEnv)

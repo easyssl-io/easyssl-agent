@@ -13,6 +13,7 @@ package flow
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/buildinfo"
 	"github.com/easyssl-io/easyssl-agent/internal/completion"
 	"github.com/easyssl-io/easyssl-agent/internal/hostinfo"
@@ -55,11 +57,14 @@ func CheckinBody(inventoryFingerprint string) wire.CheckinRequest {
 // anything empty is prompted for when there is a terminal.
 type Options struct {
 	ServerURL         string // required
-	RegistrationKey   string // from --registration-key or EASYSSL_REGISTRATION_KEY; prompted if empty and interactive
-	ReactivationToken string // from --reactivation-token or EASYSSL_REACTIVATION_TOKEN; wins over the key
-	Name              string // from --agent-name or EASYSSL_AGENT_NAME; else the hostname, editable at the prompt
+	RegistrationKey   string // from --registration-key or REGISTRATION_KEY; prompted if empty and interactive
+	ReactivationToken string // from --reactivation-token or REACTIVATION_TOKEN; wins over the key
+	Name              string // from --agent-name or AGENT_NAME; else the hostname, editable at the prompt
 	Language          string // from --lang, which decides without asking; else the language step's answer
 	AutoUpdate        *bool  // from --auto-update, which decides without asking; nil asks, or keeps what a registered host has
+	AgentCommand      string // from --agent-command, what the installer's brand calls the Agent; else the command it runs as
+	Product           string // from --product, the product that brand names; else what the host has
+	Rename            bool   // from --rename, which renames an Agent whose brand changed its command without asking
 }
 
 // reactivationPrefix is how a reactivation token is told from a registration
@@ -125,6 +130,14 @@ func Register(ctx context.Context, opts Options) (err error) {
 		return msg.Err.T("register.not_root", "register must run as root: use sudo, or run it from a root shell")
 	}
 
+	if opts.AgentCommand == "" {
+		opts.AgentCommand = brand.Command()
+	}
+	if !wire.ValidAgentCommand(opts.AgentCommand) {
+		return errInvalidCommand(opts.AgentCommand)
+	}
+	opts.Product = cmp.Or(opts.Product, brand.Product())
+
 	t := openTerminal()
 	if t != nil {
 		defer t.close()
@@ -151,8 +164,8 @@ func Register(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 
-	fmt.Println(msg.T("register.banner", "easySSL Agent installer · v{version}", "version", buildinfo.Version))
-	fmt.Println(msg.T("register.start", "Registering this host to an easySSL Organization..."))
+	fmt.Println(msg.T("register.banner", "{product} Agent installer · v{version}", "product", opts.Product, "version", buildinfo.Version))
+	fmt.Println(msg.T("register.start", "Registering this host..."))
 	fmt.Println()
 
 	// Installed means a config and a token: uninstall deletes both, so one
@@ -170,7 +183,7 @@ func Register(ctx context.Context, opts Options) (err error) {
 // when there is a terminal; without one the default is taken, since an
 // unattended install must not block on a read.
 func settleLanguage(t *terminal, flag, saved string) (string, error) {
-	lang, decided, err := msg.Resolve(flag, os.Getenv(msg.EnvVar), saved, os.Getenv)
+	lang, decided, err := msg.Resolve(flag, msg.FromEnv(), saved, os.Getenv)
 	if err != nil || decided || t == nil {
 		return lang, err
 	}
@@ -227,8 +240,28 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 	if opts.ServerURL != "" && serverapi.NormalizeURL(opts.ServerURL) != serverapi.NormalizeURL(cfg.ServerURL) {
 		return msg.Err.T("reinstall.other_server", "this host is registered to {registered}, but this installer came from {installer}.\n"+
 			"Nothing was changed. To move it, uninstall it from the old Server first:\n"+
-			"    sudo easyssl-agent uninstall\n"+
+			"    sudo {agentCommand} uninstall\n"+
 			"then run this installer again", "registered", cfg.ServerURL, "installer", opts.ServerURL)
+	}
+
+	fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
+		"server", cfg.ServerURL, "organization", cfg.Organization()))
+
+	api, err := serverapi.New(cfg.ServerURL)
+	if err != nil {
+		return err
+	}
+	token, err := identity.LoadToken()
+	if err != nil {
+		return err
+	}
+	resp, cerr := api.Checkin(ctx, token, CheckinBody(""))
+	brands := unknownBrand
+	if cerr == nil {
+		brands = compareBrands(brand.Command(), opts.AgentCommand, resp.AgentCommand)
+	}
+	if brands == otherBrand {
+		return errOtherBrand()
 	}
 
 	// The language step's answer is kept even when nothing else about the
@@ -249,18 +282,6 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 		fmt.Println(autoUpdateLine(cfg.AutoUpdate))
 	}
 
-	fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
-		"server", cfg.ServerURL, "organization", cfg.Organization()))
-
-	api, err := serverapi.New(cfg.ServerURL)
-	if err != nil {
-		return err
-	}
-	token, err := identity.LoadToken()
-	if err != nil {
-		return err
-	}
-	resp, cerr := api.Checkin(ctx, token, CheckinBody(""))
 	switch {
 	case cerr == nil:
 	case isUnknownToken(cerr):
@@ -289,12 +310,23 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 		return nil
 	}
 
+	if brands == sameBrand || brands == renamed {
+		if err := setProduct(&cfg, opts.Product); err != nil {
+			return err
+		}
+	}
+	// Before the renaming, which stops the service it replaces.
+	defer startServiceOnExit()
+	if brands == renamed {
+		if err := offerRename(t, &cfg, opts.AgentCommand, opts.Rename); err != nil {
+			return err
+		}
+	}
 	changingHost()
 	if err := service.Install(); err != nil {
 		return msg.Err.T("reinstall.update_service", "updating the service: {err}", "err", err)
 	}
 	fmt.Println(msg.T("reinstall.service_updated", "✓ {service} updated", "service", serviceName()))
-	defer startServiceOnExit()
 
 	if resp.Status == wire.AgentStatusActive {
 		fmt.Println()
@@ -346,6 +378,8 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		Language:         msg.Language(),
 		AutoUpdate:       autoUpdate,
 	}
+	brand.Use(brand.Names{Command: brand.Command(), Product: opts.Product})
+	cfg.SetBrand(brand.Current())
 	changingHost()
 	if err := identity.SaveConfig(cfg); err != nil {
 		return msg.Err.T("register.save_config", "saving the configuration: {err}", "err", err)
@@ -354,6 +388,13 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		return msg.Err.T("register.save_token", "saving the token: {err}", "err", err)
 	}
 	fmt.Println(msg.T("register.token_stored", "✓ Agent token stored in {path}", "path", identity.TokenPath()))
+	// Registering again on a host whose Agent the Server let go: whichever brand
+	// that one was, this credential is the installer's.
+	if opts.AgentCommand != brand.Command() {
+		if err := offerRename(t, &cfg, opts.AgentCommand, opts.Rename); err != nil {
+			return err
+		}
+	}
 	fmt.Println(autoUpdateLine(autoUpdate))
 
 	if err := service.Install(); err != nil {
@@ -413,9 +454,9 @@ func settleAutoUpdate(t *terminal, flag *bool) bool {
 
 func autoUpdateLine(on bool) string {
 	if on {
-		return msg.T("register.auto_update.on", "✓ Automatic updates  on, every night (turn off: sudo easyssl-agent config auto-update off)")
+		return msg.T("register.auto_update.on", "✓ Automatic updates  on, every night (turn off: sudo {agentCommand} config auto-update off)")
 	}
-	return msg.T("register.auto_update.off", "✓ Automatic updates  off (turn on: sudo easyssl-agent config auto-update on)")
+	return msg.T("register.auto_update.off", "✓ Automatic updates  off (turn on: sudo {agentCommand} config auto-update on)")
 }
 
 // offerRequiredPlugins installs, after confirmation, the Plugins the resumed
@@ -448,11 +489,11 @@ func offerRequiredPlugins(ctx context.Context, t *terminal, api *serverapi.Clien
 	// guess about a window this program cannot see.
 	fmt.Println(msg.T("register.plugins.consequence", "A Deployment to those Targets fails until each is installed. A Plugin runs with this Agent's privileges, which is root: installing authorizes code execution at that level on this host."))
 	if t == nil {
-		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo easyssl-agent plugins install {plugins}", "plugins", strings.Join(missing, " ")))
+		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo {agentCommand} plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
 	if !msg.Yes(t.prompt(msg.T("register.plugins.confirm", "Install them now? [y/N]: "))) {
-		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo easyssl-agent plugins install {plugins}", "plugins", strings.Join(missing, " ")))
+		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo {agentCommand} plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
 	installed := 0
@@ -527,10 +568,6 @@ func awaitAuthorization(ctx context.Context, api *serverapi.Client, name, token 
 	return nil
 }
 
-// installerPluginsEnv names the Plugins the installer installs right after
-// registering returns, so a run that has some coming says nothing about none.
-const installerPluginsEnv = "EASYSSL_PLUGINS"
-
 func printNoPluginHint() {
 	if h := noPluginHint(pluginmgr.New(nil, nil).List, os.Getenv); h != "" {
 		fmt.Println()
@@ -544,13 +581,13 @@ func printNoPluginHint() {
 // It is "" when the host has one, the installer is about to install some, or
 // the Plugins cannot be listed.
 func noPluginHint(list func() ([]pluginmgr.Installed, error), getenv func(string) string) string {
-	if strings.TrimSpace(getenv(installerPluginsEnv)) != "" {
+	if strings.TrimSpace(wire.InstallerEnv(wire.EnvAgentPlugins, getenv)) != "" {
 		return ""
 	}
 	if installed, err := list(); err != nil || len(installed) > 0 {
 		return ""
 	}
-	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo easyssl-agent plugins catalog\n  install one: sudo easyssl-agent plugins install <name>")
+	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo {agentCommand} plugins catalog\n  install one: sudo {agentCommand} plugins install <name>")
 }
 
 // rememberOrganization records a name learned after the config was written,
@@ -600,9 +637,9 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	token, tokenErr := identity.LoadToken()
 	installed := cfgErr == nil && tokenErr == nil
 	if !installed {
-		fmt.Println(msg.T("uninstall.not_registered", "No easySSL Agent registration found on this host; removing any leftover files."))
+		fmt.Println(msg.T("uninstall.not_registered", "No Agent registration found on this host; removing any leftover files."))
 	} else {
-		fmt.Println(msg.T("uninstall.registered", "The easySSL Agent on this host is registered with {server} in {organization}.",
+		fmt.Println(msg.T("uninstall.registered", "The {product} Agent on this host is registered with {server} in {organization}.",
 			"server", cfg.ServerURL, "organization", cfg.Organization()))
 	}
 
@@ -641,7 +678,7 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 		fmt.Println(msg.T("uninstall.state_removed", "✓ {config} and {token} deleted", "config", identity.ConfigPath(), "token", identity.TokenPath()))
 	}
 
-	removed, err := removeBinaries(service.BinaryPath)
+	removed, err := removeBinaries(brand.BinaryPath())
 	for _, path := range removed {
 		fmt.Println(msg.T("uninstall.binary_removed", "✓ {path} deleted", "path", path))
 	}
@@ -658,11 +695,11 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	removed = append(removed, completions...)
 
 	if !hadUnit && !hadState && len(removed) == 0 {
-		fmt.Println(msg.T("uninstall.nothing_to_remove", "Nothing to remove; this host has no easySSL Agent installed."))
+		fmt.Println(msg.T("uninstall.nothing_to_remove", "Nothing to remove; this host has no Agent installed."))
 		return nil
 	}
 	fmt.Println()
-	fmt.Println(msg.T("uninstall.done", "easySSL Agent uninstalled. Certificates it deployed were left in place."))
+	fmt.Println(msg.T("uninstall.done", "{product} Agent uninstalled. Certificates it deployed were left in place."))
 	offerPluginRemoval(t)
 	offerKeyRemoval(t)
 	return nil
@@ -812,7 +849,7 @@ func offerKeyRemoval(t *terminal) {
 			"path", keyshare.Dir()))
 	}
 	// One line, wrapped by the terminal rather than here.
-	fmt.Println(msg.T("uninstall.keys.only_copy", "  This is the only copy easySSL has of them: a Certificate whose key is gone cannot be deployed or renewed from this host again, and reactivating this Agent elsewhere needs these files copied there first. Copies a Deployment installed elsewhere on this host are left in place either way."))
+	fmt.Println(msg.T("uninstall.keys.only_copy", "  This is the only copy {product} has of them: a Certificate whose key is gone cannot be deployed or renewed from this host again, and reactivating this Agent elsewhere needs these files copied there first. Copies a Deployment installed elsewhere on this host are left in place either way."))
 	if t == nil {
 		fmt.Println(msg.T("uninstall.keys.not_deleted", "  They were NOT deleted; delete the directory by hand if this machine is being decommissioned."))
 		return
@@ -878,7 +915,7 @@ func resolveCredential(t *terminal, opts Options) (key, reactivation string, err
 		return opts.RegistrationKey, "", nil
 	}
 	if t == nil {
-		return "", "", msg.Err.T("register.key.missing", "no registration key: set the EASYSSL_REGISTRATION_KEY environment variable or pass --registration-key (or EASYSSL_REACTIVATION_TOKEN / --reactivation-token to resume a deactivated Agent)")
+		return "", "", msg.Err.T("register.key.missing", "no registration key: set the REGISTRATION_KEY environment variable or pass --registration-key (or REACTIVATION_TOKEN / --reactivation-token to resume a deactivated Agent)")
 	}
 	v := t.prompt(msg.T("register.key.prompt", "Paste your registration key (or a reactivation token): "))
 	switch {
@@ -908,7 +945,7 @@ func confirmName(t *terminal, fromFlag, proposed, hostname string) (string, erro
 	}
 	if t == nil {
 		if proposed == "" {
-			return "", msg.Err.T("register.name.no_hostname", "this host reports no hostname to name the Agent after: pass --agent-name or set EASYSSL_AGENT_NAME")
+			return "", msg.Err.T("register.name.no_hostname", "this host reports no hostname to name the Agent after: pass --agent-name or set AGENT_NAME")
 		}
 		return proposed, nil
 	}

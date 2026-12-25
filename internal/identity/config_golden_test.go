@@ -14,6 +14,7 @@ func TestConfigFiles(t *testing.T) {
 	contracttest.Messages(t, "testdata", map[string]any{
 		"config": Config{
 			ServerURL: "https://console.easyssl.io", OrganizationName: "Northwind", OrganizationID: "org-northwindaaaaaa", Language: "es", AutoUpdate: true,
+			AgentCommand: "northwind-agent", ProductName: "Northwind CLM",
 		},
 		"config-minimal": Config{ServerURL: "https://console.easyssl.io"},
 	})

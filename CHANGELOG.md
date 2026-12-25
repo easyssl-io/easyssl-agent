@@ -3,6 +3,21 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.3.1
+
+Built against `easyssl-contract` 0.2.10. The installer can install the Agent
+under another command and product name, for example `gossl-agent`, for whoever
+offers easySSL under a name of their own. The command, its service, the shell
+completion and every text then use them; the directories stay. A host keeps the
+name it was installed with until the installer runs there again and offers the
+new one, which it does only when it is asked to: the default is no, or
+`--rename` without a terminal. The installer refuses a name that another program
+or service of the host has, and a host whose Agent belongs to another brand.
+
+The install command's variables no longer start with `EASYSSL_`:
+`REGISTRATION_KEY`, `REACTIVATION_TOKEN`, `AGENT_NAME`, `AGENT_LANG` and
+`AGENT_PLUGINS`. The earlier names still work.
+
 ## 0.3.0
 
 Built against `easyssl-contract` 0.2.9. `uninstall` says, before it asks, how

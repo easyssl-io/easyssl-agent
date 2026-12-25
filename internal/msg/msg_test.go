@@ -1,11 +1,14 @@
 package msg
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/l10n/l10ncheck"
 )
@@ -144,5 +147,34 @@ func TestErrorAsText(t *testing.T) {
 func TestLanguageHeadingIsReadableInEveryLanguage(t *testing.T) {
 	if got, want := LanguageHeading(), "Language / Idioma"; got != want {
 		t.Fatalf("LanguageHeading = %q, want %q", got, want)
+	}
+}
+
+// No text names the product or the command itself: a branded host would show
+// another company's name.
+func TestTextsFollowTheBrand(t *testing.T) {
+	brand.Use(brand.Names{Command: "gossl-agent", Product: "GoSSL CLM"})
+	t.Cleanup(func() { brand.Use(brand.Names{}) })
+	if got := T("test.brand", "{product}: sudo {agentCommand} status {x}", "x", "{product}"); got != "GoSSL CLM: sudo gossl-agent status {product}" {
+		t.Errorf("text = %q", got)
+	}
+	if got := T("test.brand", "{agentCommand}", "agentCommand", "other-agent"); got != "other-agent" {
+		t.Errorf("a message's own value lost: %q", got)
+	}
+	// Checking the translations checks the English too: TestCatalog holds both
+	// to the same placeholders.
+	body, err := fs.ReadFile(locales, "locales/es.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts map[string]any
+	if err := json.Unmarshal(body, &texts); err != nil {
+		t.Fatal(err)
+	}
+	for id, v := range texts {
+		text := fmt.Sprint(v)
+		if strings.Contains(strings.ToLower(text), "easyssl") {
+			t.Errorf("%s names easySSL: %q", id, text)
+		}
 	}
 }

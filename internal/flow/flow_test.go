@@ -13,6 +13,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-contract/l10n"
+	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 func TestAuthorizationInstructionsPutMarketplaceBeforeWait(t *testing.T) {
@@ -263,7 +264,7 @@ func TestNoPluginHint(t *testing.T) {
 	failed := func() ([]pluginmgr.Installed, error) { return nil, errors.New("permission denied") }
 	env := func(v string) func(string) string {
 		return func(k string) string {
-			if k == installerPluginsEnv {
+			if k == wire.EnvAgentPlugins {
 				return v
 			}
 			return ""

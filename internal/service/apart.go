@@ -6,7 +6,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/easyssl-io/easyssl-agent/internal/msg"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
+	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 // Apart is the command that runs the installed Agent's `args` so that it
@@ -18,19 +19,21 @@ import (
 // this process's environment, proxy settings included, less systemd's
 // notification socket, and speaks English, as the service's log does.
 func Apart(args ...string) *exec.Cmd {
-	argv := append([]string{BinaryPath}, args...)
+	argv := append([]string{brand.BinaryPath()}, args...)
 	if b, err := Detect(); err == nil && b.Init == "systemd" {
 		// No --unit: a fixed name would be refused while a leftover holds it.
-		argv = append([]string{"systemd-run", "--scope", "--description=easySSL Agent update", "--"}, argv...)
+		argv = append([]string{"systemd-run", "--scope", "--description=" + brand.Product() + " Agent update", "--"}, argv...)
 	}
 	// #nosec G204 -- fixed programs, with arguments this Agent chose.
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "NOTIFY_SOCKET=") && !strings.HasPrefix(v, msg.EnvVar+"=") {
+		switch name, _, _ := strings.Cut(v, "="); name {
+		case "NOTIFY_SOCKET", wire.EnvAgentLang, wire.EarlierEnv(wire.EnvAgentLang):
+		default:
 			cmd.Env = append(cmd.Env, v)
 		}
 	}
-	cmd.Env = append(cmd.Env, msg.EnvVar+"=en")
+	cmd.Env = append(cmd.Env, wire.EnvAgentLang+"=en")
 	return cmd
 }

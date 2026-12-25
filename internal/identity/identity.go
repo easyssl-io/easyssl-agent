@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/atomicfile"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
+	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 // ConfigDir holds config.json and nothing else: what an administrator might
@@ -40,15 +42,36 @@ type Config struct {
 	OrganizationName string `json:"organizationName,omitempty"`
 	OrganizationID   string `json:"organizationId,omitempty"`
 	// Language is the base code of the language this host's commands speak, chosen
-	// in the installer's language step or with `easyssl-agent config language`. Only the
+	// in the installer's language step or with `config language`. Only the
 	// host holds it: the Server is never told. When absent it reads as the
 	// operating system locale's language, else English (msg.Resolve).
 	Language string `json:"language,omitempty"`
 	// AutoUpdate has this host update its Agent and Plugins every night, chosen
-	// in the installer or with `easyssl-agent config auto-update`. Only the host changes
+	// in the installer or with `config auto-update`. Only the host changes
 	// it. Absent reads as off, so an Agent installed before the installer asked
 	// stays as it was.
 	AutoUpdate bool `json:"autoUpdate,omitempty"`
+	// AgentCommand and ProductName are what this Agent is called here (package
+	// brand), as its installer said. Absent from a host no brand renamed, and
+	// changed only by running an installer again.
+	AgentCommand string `json:"agentCommand,omitempty"`
+	ProductName  string `json:"productName,omitempty"`
+}
+
+// Brand is what the configuration says this host's Agent is called.
+func (c Config) Brand() brand.Names {
+	return brand.Names{Command: c.AgentCommand, Product: c.ProductName}
+}
+
+// SetBrand records n, leaving out easySSL's own names.
+func (c *Config) SetBrand(n brand.Names) {
+	c.AgentCommand, c.ProductName = "", ""
+	if n.Command != wire.DefaultAgentCommand {
+		c.AgentCommand = n.Command
+	}
+	if n.Product != wire.DefaultProductName {
+		c.ProductName = n.Product
+	}
 }
 
 // Organization names the Organization for a message, in whatever detail the

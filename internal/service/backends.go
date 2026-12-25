@@ -10,7 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
+	"github.com/easyssl-io/easyssl-contract/plugincontract"
 )
 
 // systemd: one unit, Type=notify so the Agent can set the line `systemctl
@@ -23,7 +25,7 @@ import (
 // container whose address the runtime set up. A network that is not ready yet
 // costs this poll loop one failed attempt and RestartSec instead.
 func systemd() *backend {
-	const unit = name + ".service"
+	unit := brand.Command() + ".service"
 	unitPath := "/etc/systemd/system/" + unit
 	return &backend{
 		Init:       "systemd",
@@ -32,13 +34,13 @@ func systemd() *backend {
 		LogHint:    "journalctl -u " + unit,
 		marker:     unitPath,
 		files: []file{{unitPath, `[Unit]
-Description=easySSL Agent
+Description=` + systemdText(brand.Product()) + ` Agent
 After=network.target
 
 [Service]
 Type=notify
 NotifyAccess=main
-ExecStart=` + BinaryPath + ` run
+ExecStart=` + brand.BinaryPath() + ` run
 Restart=on-failure
 RestartSec=10
 # A private /tmp, so the directory a Deployment creates for the Plugin to write
@@ -72,10 +74,17 @@ WantedBy=multi-user.target
 	}
 }
 
+// systemdText is s as a unit file's value: `%` starts a specifier there, and a
+// backslash an escape.
+func systemdText(s string) string {
+	return strings.NewReplacer(`%`, `%%`, `\`, `\\`).Replace(s)
+}
+
 // OpenRC: an openrc-run script under supervise-daemon, which restarts the
 // Agent when it exits. `use net` rather than `need net`: a host, or a
 // container, with no net service would otherwise never start it.
 func openrc() *backend {
+	name, logPath := brand.Command(), logPath()
 	script := "/etc/init.d/" + name
 	return &backend{
 		Init:       "OpenRC",
@@ -84,8 +93,8 @@ func openrc() *backend {
 		LogHint:    "tail " + logPath,
 		marker:     script,
 		files: []file{{script, `#!/sbin/openrc-run
-description="easySSL Agent"
-command=` + BinaryPath + `
+description=` + plugincontract.ShellQuote(brand.Product()+" Agent") + `
+command=` + brand.BinaryPath() + `
 command_args=run
 supervisor=supervise-daemon
 respawn_delay=10
@@ -123,6 +132,7 @@ depend() {
 // directory runsvdir watches. A `down` file keeps runsv from starting it the
 // moment it is linked, which is Install's promise; Start removes it.
 func runit() (*backend, error) {
+	name := brand.Command()
 	svDir := "/etc/sv/" + name
 	var watched string
 	for _, d := range []string{"/var/service", "/etc/service", "/service", "/etc/runit/runsvdir/default"} {
@@ -155,7 +165,7 @@ func runit() (*backend, error) {
 		LogHint:    "tail " + logDir + "/current",
 		marker:     svDir + "/run",
 		files: []file{
-			{svDir + "/run", "#!/bin/sh\nexec " + BinaryPath + " run 2>&1\n", 0o755},
+			{svDir + "/run", "#!/bin/sh\nexec " + brand.BinaryPath() + " run 2>&1\n", 0o755},
 			{svDir + "/log/run", "#!/bin/sh\nexec svlogd -tt " + logDir + "\n", 0o755},
 			{svDir + "/down", "", 0o644},
 		},
@@ -209,6 +219,7 @@ func runit() (*backend, error) {
 // insserv the host has. sysvinit does not restart a service that exits, and
 // the status hint says so.
 func sysvinit() (*backend, error) {
+	name, logPath := brand.Command(), logPath()
 	script := "/etc/init.d/" + name
 	var enable, disable []string
 	switch {
@@ -235,13 +246,13 @@ func sysvinit() (*backend, error) {
 # Required-Stop:     $network $remote_fs
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
-# Short-Description: easySSL Agent
+# Short-Description: ` + brand.Product() + ` Agent
 ### END INIT INFO
 PIDFILE=` + pidFile + `
 case "$1" in
 start)
 	start-stop-daemon --start --quiet --oknodo --background --make-pidfile --pidfile "$PIDFILE" \
-		--exec /bin/sh -- -c 'exec ` + BinaryPath + ` run >>` + logPath + ` 2>&1'
+		--exec /bin/sh -- -c 'exec ` + brand.BinaryPath() + ` run >>` + logPath + ` 2>&1'
 	;;
 stop)
 	start-stop-daemon --stop --quiet --oknodo --retry TERM/10/KILL/5 --pidfile "$PIDFILE"
@@ -287,7 +298,8 @@ esac
 // characters through `sh -c`, which the redirection relies on.
 func busybox() *backend {
 	const inittab = "/etc/inittab"
-	line := "::respawn:" + BinaryPath + " run >>" + logPath + " 2>&1"
+	name, logPath := brand.Command(), logPath()
+	line := "::respawn:" + brand.BinaryPath() + " run >>" + logPath + " 2>&1"
 	hup := func() error { return syscall.Kill(1, syscall.SIGHUP) }
 	return &backend{
 		Init:       "BusyBox init",
@@ -318,7 +330,7 @@ func busybox() *backend {
 			if err := inittabEdit(inittab, func(lines []string) []string {
 				kept := lines[:0]
 				for _, l := range lines {
-					if !strings.Contains(l, BinaryPath+" run") {
+					if !strings.Contains(l, brand.BinaryPath()+" run") {
 						kept = append(kept, l)
 					}
 				}
@@ -378,9 +390,9 @@ func inittabEdit(inittab string, edit func([]string) []string) error {
 	return os.WriteFile(path(inittab), []byte(out), 0o644)
 }
 
-// runningAgents lists the pids of `easyssl-agent run` processes, never this
+// runningAgents lists the pids of the Agent's `run` processes, never this
 // one: the installer is the same binary under another subcommand.
-func runningAgents() []int { return processes(name, "run") }
+func runningAgents() []int { return processes(brand.Command(), "run") }
 
 // processes lists the pids, other than this one, whose command line is prog
 // (by base name) followed by arg.
