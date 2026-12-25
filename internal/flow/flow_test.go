@@ -225,13 +225,15 @@ func TestLanguageStep(t *testing.T) {
 
 	t.Run("without a terminal the default is taken", func(t *testing.T) {
 		t.Setenv(msg.EnvVar, "es")
-		got, err := settleLanguage(nil, "", "en")
+		got, err := settleLanguage(nil, "", "")
 		if err != nil || got != "es" {
 			t.Fatalf("settleLanguage = %q, %v; want es, nil", got, err)
 		}
 	})
 
-	t.Run("the saved language is the default the step offers", func(t *testing.T) {
+	// The web console's install command always carries the variable.
+	t.Run("the saved language is the default the step offers, whatever the variable says", func(t *testing.T) {
+		t.Setenv(msg.EnvVar, "en")
 		term, out := fakeTerminal("")
 		got, err := settleLanguage(term, "", "es")
 		if err != nil || got != "es" || !strings.Contains(out.String(), "* 2") {

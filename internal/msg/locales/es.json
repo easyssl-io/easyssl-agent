@@ -240,7 +240,7 @@
   "register.banner": "Instalador del Agente de {product} · v{version}",
   "register.failed": "el registro falló: {err}",
   "register.flag.key": "clave de registro de la Organización (por defecto, ${env})",
-  "register.flag.lang": "idioma de los comandos de este Agente, fijado sin preguntar: {supported} (si no, se pregunta, con ${env} por defecto, luego el idioma ya guardado en este host y luego el de la configuración regional)",
+  "register.flag.lang": "idioma de los comandos de este Agente, fijado sin preguntar: {supported} (si no, se pregunta, con el idioma ya guardado en este host por defecto, luego ${env} y luego el de la configuración regional)",
   "register.flag.name": "nombre del Agente (por defecto, ${env}, y si no el nombre del host; se pregunta en modo interactivo; se ignora con un token de reactivación)",
   "register.flag.reactivation_token": "token de reactivación de la página de un Agente desactivado, para reanudar ese Agente (por defecto, ${env})",
   "register.flag.rename": "renombra el Agente de este host sin preguntar cuando su instalador trae otro nombre para él (si no, se pregunta, y sin terminal se deja como está)",

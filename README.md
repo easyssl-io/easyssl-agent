@@ -190,9 +190,9 @@ Language / Idioma
 
 The default is the first of these that names a supported language:
 
-1. `AGENT_LANG`, which the install command given by the web console carries,
+1. The language already saved on a host that is being re-registered.
+2. `AGENT_LANG`, which the install command given by the web console carries,
    set to the language its reader uses there.
-2. The language already saved on a host that is being re-registered.
 3. The operating system's locale: the first of `LC_ALL`, `LC_MESSAGES` and
    `LANG` that is set.
 4. English.
@@ -205,8 +205,8 @@ than whoever copied the command.
 
 The choice is saved as `language` in `/etc/easyssl/config.json` and every later
 command speaks it. `easyssl-agent config language` prints it and `sudo easyssl-agent
-config language <code>` changes it; re-running the installer asks again. `AGENT_LANG`
-overrides the saved language for one run:
+config language <code>` changes it; re-running the installer asks again. In every
+command but `register`, `AGENT_LANG` overrides the saved language for one run:
 
 ```
 sudo AGENT_LANG=en easyssl-agent status

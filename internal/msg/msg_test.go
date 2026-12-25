@@ -32,22 +32,20 @@ func TestResolve(t *testing.T) {
 		want             string
 		decided          bool
 	}{
-		// The installer's order.
 		{"the flag decides over everything", "en", "es", "es", spanishLocale, "en", true},
 		{"the flag takes a regional variant", "es-PE", "", "", noLocale, "es", true},
-		{"the variable is the default ahead of the saved language", "", "es", "en", noLocale, "es", false},
+		{"the first preferred language is ahead of the second", "", "es", "en", noLocale, "es", false},
 		{"an unsupported variable is ignored", "", "fr", "es", noLocale, "es", false},
 		{"the saved language is ahead of the locale", "", "", "en", spanishLocale, "en", false},
 		{"an unsupported saved language is ignored", "", "", "fr", spanishLocale, "es", false},
 		{"the locale is ahead of English", "", "", "", spanishLocale, "es", false},
 		{"LC_ALL outranks LANG", "", "", "", env(map[string]string{"LC_ALL": "C", "LANG": "es_PE.UTF-8"}), "en", false},
 		{"English is last", "", "", "", noLocale, "en", false},
-		// Every other command's order is the same one without the flag.
 		{"the variable overrides the saved language for one run", "", "en", "es", spanishLocale, "en", false},
 		{"a configuration with no language reads as the locale's", "", "", "", env(map[string]string{"LC_MESSAGES": "es_419"}), "es", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, decided, err := Resolve(c.flag, c.env, c.saved, c.getenv)
+			got, decided, err := Resolve(c.flag, []string{c.env, c.saved}, c.getenv)
 			if err != nil || got != c.want || decided != c.decided {
 				t.Fatalf("Resolve = %q, %v, %v; want %q, %v, nil", got, decided, err, c.want, c.decided)
 			}
@@ -55,7 +53,7 @@ func TestResolve(t *testing.T) {
 	}
 
 	t.Run("an unsupported flag is refused naming the supported ones", func(t *testing.T) {
-		_, decided, err := Resolve("fr", "es", "es", spanishLocale)
+		_, decided, err := Resolve("fr", []string{"es", "es"}, spanishLocale)
 		if err == nil || decided {
 			t.Fatalf("Resolve = decided %v, err %v; want an error", decided, err)
 		}

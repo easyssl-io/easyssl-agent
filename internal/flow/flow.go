@@ -182,8 +182,12 @@ func Register(ctx context.Context, opts Options) (err error) {
 // asking. Otherwise the default comes from msg.Resolve and the reader is asked
 // when there is a terminal; without one the default is taken, since an
 // unattended install must not block on a read.
+//
+// The saved language is ahead of the environment's, unlike in every other
+// command: it was chosen on this host, while here the variable comes with the
+// web console's install command and says what whoever copied it reads.
 func settleLanguage(t *terminal, flag, saved string) (string, error) {
-	lang, decided, err := msg.Resolve(flag, msg.FromEnv(), saved, os.Getenv)
+	lang, decided, err := msg.Resolve(flag, []string{saved, msg.FromEnv()}, os.Getenv)
 	if err != nil || decided || t == nil {
 		return lang, err
 	}

@@ -72,6 +72,10 @@ func main() {
 		cmdInstallPath(os.Args[2])
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == savedLanguageSubcommand {
+		fmt.Println(savedLanguage())
+		return
+	}
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -215,6 +219,22 @@ func cmdInstallPath(command string) {
 	fmt.Println(path)
 }
 
+// savedLanguageSubcommand is what the install script asks a build for, before
+// and after registering, so that its own messages follow the host's language:
+// the code saved here, or an empty line.
+const savedLanguageSubcommand = "__saved-language"
+
+// savedLanguage counts a configuration that cannot be read as no saved
+// language, not a failure: nothing may be registered yet, or the caller may
+// not be root.
+func savedLanguage() string {
+	cfg, err := identity.LoadConfig()
+	if err != nil {
+		return ""
+	}
+	return cfg.Language
+}
+
 // hostBrand is what this host's Agent is called: what its configuration says,
 // or, for a run that cannot read one, the command it was run as.
 func hostBrand() brand.Names {
@@ -228,16 +248,8 @@ func hostBrand() brand.Names {
 // commandLanguage is the language this run speaks: AGENT_LANG when it names a
 // supported one, else the language saved on this host, else the operating
 // system locale's, else English.
-//
-// A configuration that cannot be read counts as no saved language, not a
-// failure: nothing may be registered yet, or the caller may not be root, and
-// the refusal that follows is still said in the locale's language.
 func commandLanguage() string {
-	saved := ""
-	if cfg, err := identity.LoadConfig(); err == nil {
-		saved = cfg.Language
-	}
-	lang, _, _ := msg.Resolve("", msg.FromEnv(), saved, os.Getenv)
+	lang, _, _ := msg.Resolve("", []string{msg.FromEnv(), savedLanguage()}, os.Getenv)
 	return lang
 }
 
@@ -1105,7 +1117,7 @@ func registerFlags() (*flag.FlagSet, *registerInput) {
 	// pre-selects what the language step offers, because every install command
 	// the web console gives carries it, and the flag is what skips the step.
 	fs.BoolVar(&r.completion, "completion", true, msg.T("register.flag.completion", "install tab completion of {agentCommand} for the shells whose completion is present on this host; --completion=false leaves it out, and \"{agentCommand} config completion install\" adds it later"))
-	fs.StringVar(&r.Language, "lang", "", msg.T("register.flag.lang", "language of this Agent's commands, set without asking: {supported} (otherwise asked, defaulting to ${env}, then the language already saved on this host, then the locale's)", "supported", msg.SupportedList(), "env", wire.EnvAgentLang))
+	fs.StringVar(&r.Language, "lang", "", msg.T("register.flag.lang", "language of this Agent's commands, set without asking: {supported} (otherwise asked, defaulting to the language already saved on this host, then ${env}, then the locale's)", "supported", msg.SupportedList(), "env", wire.EnvAgentLang))
 	fs.Var(&r.autoUpdate, "auto-update", msg.T("register.flag.auto_update", "update this Agent and its Plugins every night, set without asking; --auto-update=false leaves it off (otherwise asked, and on when there is no terminal; an Agent already registered keeps what it has)"))
 	fs.BoolVar(&r.Rename, "rename", false, msg.T("register.flag.rename", "rename this host's Agent without asking when its installer brings another name for it (otherwise asked, and left as it is when there is no terminal)"))
 	// Hidden (no usage): the install script passes what its brand calls the

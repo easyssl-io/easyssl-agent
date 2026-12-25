@@ -20,6 +20,9 @@ The install command's variables no longer start with `EASYSSL_`:
 `REGISTRATION_KEY`, `REACTIVATION_TOKEN`, `AGENT_NAME`, `AGENT_LANG` and
 `AGENT_PLUGINS`. The earlier names still work.
 
+Installing again on a host offers the language chosen there before, instead of
+the one the install command carries in `AGENT_LANG`.
+
 `/etc/easyssl/config.json` no longer keeps the Organization's name, only its id.
 `status`, `uninstall` and a repeated install ask the Server for the name, and
 show the id alone when it does not answer.
