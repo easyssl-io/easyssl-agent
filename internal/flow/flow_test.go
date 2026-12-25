@@ -13,6 +13,7 @@ import (
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-contract/l10n"
+	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 func TestAuthorizationInstructionsPutMarketplaceBeforeWait(t *testing.T) {
@@ -224,13 +225,15 @@ func TestLanguageStep(t *testing.T) {
 
 	t.Run("without a terminal the default is taken", func(t *testing.T) {
 		t.Setenv(msg.EnvVar, "es")
-		got, err := settleLanguage(nil, "", "en")
+		got, err := settleLanguage(nil, "", "")
 		if err != nil || got != "es" {
 			t.Fatalf("settleLanguage = %q, %v; want es, nil", got, err)
 		}
 	})
 
-	t.Run("the saved language is the default the step offers", func(t *testing.T) {
+	// The web console's install command always carries the variable.
+	t.Run("the saved language is the default the step offers, whatever the variable says", func(t *testing.T) {
+		t.Setenv(msg.EnvVar, "en")
 		term, out := fakeTerminal("")
 		got, err := settleLanguage(term, "", "es")
 		if err != nil || got != "es" || !strings.Contains(out.String(), "* 2") {
@@ -263,7 +266,7 @@ func TestNoPluginHint(t *testing.T) {
 	failed := func() ([]pluginmgr.Installed, error) { return nil, errors.New("permission denied") }
 	env := func(v string) func(string) string {
 		return func(k string) string {
-			if k == installerPluginsEnv {
+			if k == wire.EnvAgentPlugins {
 				return v
 			}
 			return ""

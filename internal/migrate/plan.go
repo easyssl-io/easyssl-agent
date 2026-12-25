@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/easyssl-io/easyssl-agent/internal/acmeclients"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginstop"
@@ -85,7 +86,7 @@ func (s *session) plan(chosen, items []*item) (*migration, error) {
 				// Apache plugin writes none, and what breaks once certbot is
 				// gone is a line still reading a file from that directory
 				// (its options-ssl include, its dhparam file).
-				Note: msg.T("migrate.note", "now managed by easySSL; check nothing else here still uses {dir}", "dir", it.dir),
+				Note: msg.T("migrate.note", "now managed by {product}; check nothing else here still uses {dir}", "dir", it.dir),
 			}}
 			byPlugin[it.obs] = ps
 			m.plugins = append(m.plugins, ps)
@@ -796,7 +797,7 @@ func (s *session) advise(ctx context.Context, chosen []*item) {
 			continue
 		}
 		s.say(msg.T("migrate.advise.delete",
-			"Nothing the Plugins read uses certbot's certificate {lineage} any more. easySSL sees only what its Plugins read, so check that nothing else uses {live} before you stop certbot renewing it with:",
+			"Nothing the Plugins read uses certbot's certificate {lineage} any more. {product} sees only what its Plugins read, so check that nothing else uses {live} before you stop certbot renewing it with:",
 			"lineage", l.Name, "live", l.LiveDir+"/"))
 		s.say("    " + l.DeleteCommand())
 	}
@@ -812,6 +813,10 @@ func (s *session) report(ctx context.Context) {
 	server, err := s.opts.Report(ctx)
 	if err != nil {
 		s.say(msg.T("migrate.report.failed", "The new inventory was not reported yet ({err}); the Agent service reports it on its next check-in.", "err", err))
+		return
+	}
+	if brand.Branded() {
+		s.say(msg.T("migrate.report.done.branded", "✓ Reported the new inventory to the Server."))
 		return
 	}
 	s.say(msg.T("migrate.report.done", "✓ Reported the new inventory to {server}.", "server", server))

@@ -7,6 +7,9 @@
 // The translations are `locales/<lang>.json`, embedded in the binary; the call
 // sites are the English catalog, and TestCatalog fails when the two disagree.
 //
+// `{agentCommand}` and `{product}` are filled in every message, with what this
+// host's Agent is called (package brand): a message never spells either name.
+//
 // What is not for a person does not come through here and does not change with
 // the language: the running service's logs, what is sent to the Server and
 // what is written to the host.
@@ -18,6 +21,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 )
 
@@ -44,13 +48,13 @@ func Language() string { return active.Load().Language() }
 // T renders the message id in the active language. english is its English
 // text; args are name, value pairs filling its `{name}` placeholders.
 func T(id, english string, args ...any) string {
-	return active.Load().T(id, english, args...)
+	return active.Load().T(id, english, branded(args)...)
 }
 
 // N renders a message whose wording depends on the count n, which also fills
 // the `{n}` placeholder.
 func N(id string, n int, one, other string, args ...any) string {
-	return active.Load().N(id, n, one, other, args...)
+	return active.Load().N(id, n, one, other, branded(args)...)
 }
 
 // Text renders the message id in every supported language, for a text that is
@@ -59,7 +63,7 @@ func N(id string, n int, one, other string, args ...any) string {
 func Text(id, english string, args ...any) l10n.Text {
 	t := l10n.Text{}
 	for _, lang := range l10n.Supported() {
-		t[lang] = catalog.In(lang).T(id, english, in(lang, args)...)
+		t[lang] = catalog.In(lang).T(id, english, branded(in(lang, args))...)
 	}
 	return t
 }
@@ -90,7 +94,7 @@ func (errs) T(id, english string, args ...any) error {
 func (e *Error) Error() string { return e.In(Language()) }
 
 func (e *Error) In(lang string) string {
-	return catalog.In(lang).T(e.id, e.english, in(lang, e.args)...)
+	return catalog.In(lang).T(e.id, e.english, branded(in(lang, e.args))...)
 }
 
 // Text renders the error in every supported language, for one that is sent to
@@ -135,6 +139,12 @@ func in(lang string, args []any) []any {
 		}
 	}
 	return out
+}
+
+// branded is args after the values every message has, so a message that names
+// another brand gives its own.
+func branded(args []any) []any {
+	return append([]any{"agentCommand", brand.Command(), "product", brand.Product()}, args...)
 }
 
 // Yes reports whether answer accepts a yes/no prompt: the active language's

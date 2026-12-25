@@ -27,7 +27,7 @@ import (
 // manage the Encryption passwords this host shares private keys with. Only
 // generate and add need the Server; show, list and remove work without it.
 func cmdEncryptionPassword(ctx context.Context, args []string) error {
-	usage := msg.T("encpass.usage", "usage: easyssl-agent encryption-passwords <generate|add|show|list|remove> [flags]\n\nEncryption passwords let Agents share private keys: a key encrypted with one reaches every Agent that has it, through a Server that cannot read it.")
+	usage := msg.T("encpass.usage", "usage: {agentCommand} encryption-passwords <generate|add|show|list|remove> [flags]\n\nEncryption passwords let Agents share private keys: a key encrypted with one reaches every Agent that has it, through a Server that cannot read it.")
 	if done, err := groupHelp(usage, args); done {
 		return err
 	}
@@ -49,7 +49,7 @@ func cmdEncryptionPassword(ctx context.Context, args []string) error {
 
 func encPassGenerateFlags() (fs *flag.FlagSet, name *string, yes *bool) {
 	fs = newFlagSet("encryption-passwords generate",
-		msg.T("help.encpass_generate.usage", "usage: easyssl-agent encryption-passwords generate [--name <name>] [--yes]"),
+		msg.T("help.encpass_generate.usage", "usage: {agentCommand} encryption-passwords generate [--name <name>] [--yes]"),
 		msg.T("help.encpass_generate.summary", "Generates an Encryption password, for sharing private keys between Agents, records its name on the Server and stores it on this host."))
 	name = fs.String("name", "", msg.T("encpass.flag.name", "the name of the new Encryption password: letters, digits and hyphens"))
 	yes = fs.Bool("yes", false, msg.T("encpass.flag.yes_generate", "generate it even when the Organization already uses others"))
@@ -58,7 +58,7 @@ func encPassGenerateFlags() (fs *flag.FlagSet, name *string, yes *bool) {
 
 func encPassAddFlags() (fs *flag.FlagSet, file *string) {
 	fs = newFlagSet("encryption-passwords add",
-		msg.T("help.encpass_add.usage", "usage: easyssl-agent encryption-passwords add [--file <path>]"),
+		msg.T("help.encpass_add.usage", "usage: {agentCommand} encryption-passwords add [--file <path>]"),
 		msg.T("help.encpass_add.summary", "Adds an Encryption password generated on another Agent, so that the private keys shared with it reach this host. It is typed at a prompt, or read from a file, never given in the command line."))
 	file = fs.String("file", "", msg.T("encpass.flag.file", "read the password from this file instead of a prompt"))
 	return
@@ -66,21 +66,21 @@ func encPassAddFlags() (fs *flag.FlagSet, file *string) {
 
 func encPassShowFlags() (fs *flag.FlagSet) {
 	fs = newFlagSet("encryption-passwords show",
-		msg.T("help.encpass_show.usage", "usage: easyssl-agent encryption-passwords show [<fingerprint>]"),
+		msg.T("help.encpass_show.usage", "usage: {agentCommand} encryption-passwords show [<fingerprint>]"),
 		msg.T("help.encpass_show.summary", "Shows an Encryption password stored on this host, to add it to another Agent."))
 	return
 }
 
 func encPassListFlags() (fs *flag.FlagSet) {
 	fs = newFlagSet("encryption-passwords list",
-		msg.T("help.encpass_list.usage", "usage: easyssl-agent encryption-passwords list"),
+		msg.T("help.encpass_list.usage", "usage: {agentCommand} encryption-passwords list"),
 		msg.T("help.encpass_list.summary", "Lists the Encryption passwords stored on this host, by fingerprint and name."))
 	return
 }
 
 func encPassRemoveFlags() (fs *flag.FlagSet, byPassword *bool, file *string, yes *bool) {
 	fs = newFlagSet("encryption-passwords remove",
-		msg.T("help.encpass_remove.usage", "usage: easyssl-agent encryption-passwords remove [<fingerprint> | --password | --file <path>] [--yes]"),
+		msg.T("help.encpass_remove.usage", "usage: {agentCommand} encryption-passwords remove [<fingerprint> | --password | --file <path>] [--yes]"),
 		msg.T("help.encpass_remove.summary", "Removes an Encryption password from this host, which then receives no more keys shared with it. The keys it already received stay."))
 	byPassword = fs.Bool("password", false, msg.T("encpass.flag.password", "name it by the password itself, typed at a prompt"))
 	file = fs.String("file", "", msg.T("encpass.flag.file_remove", "name it by the password itself, read from this file"))
@@ -116,7 +116,7 @@ func cmdEncPassGenerate(ctx context.Context, args []string) error {
 		for _, p := range active {
 			fmt.Fprintf(os.Stderr, "  %s  %s\n", keyshare.Short(p.Fingerprint), p.Name)
 		}
-		fmt.Fprintln(os.Stderr, msg.T("encpass.generate.existing_hint", "To share keys with the Agents that have one of them, add it to this host instead, with \"sudo easyssl-agent encryption-passwords add\"."))
+		fmt.Fprintln(os.Stderr, msg.T("encpass.generate.existing_hint", "To share keys with the Agents that have one of them, add it to this host instead, with \"sudo {agentCommand} encryption-passwords add\"."))
 		if !confirm(msg.T("encpass.generate.confirm", "Generate another one anyway? [y/N] ")) {
 			return msg.Err.T("encpass.generate.declined", "Nothing generated.")
 		}
@@ -155,7 +155,7 @@ func cmdEncPassGenerate(ctx context.Context, args []string) error {
 	fmt.Println("  " + password)
 	fmt.Println()
 	fmt.Println(msg.T("encpass.fingerprint_line", "fingerprint  {fingerprint}", "fingerprint", keyshare.Short(fp)))
-	fmt.Println(msg.T("encpass.generate.next", "Add it to every other Agent that is to share keys with this one, with \"sudo easyssl-agent encryption-passwords add\". The Server never receives it, so keep a copy somewhere safe: it cannot be recovered from easySSL."))
+	fmt.Println(msg.T("encpass.generate.next", "Add it to every other Agent that is to share keys with this one, with \"sudo {agentCommand} encryption-passwords add\". The Server never receives it, so keep a copy somewhere safe: it cannot be recovered from {product}."))
 	reportNow(ctx, api, token)
 	return nil
 }
@@ -196,7 +196,7 @@ func cmdEncPassAdd(ctx context.Context, args []string) error {
 		return nil
 	}
 	if match == nil {
-		return msg.Err.T("encpass.add.unknown", "the Organization has no Encryption password with the fingerprint {fingerprint}; generate one with \"sudo easyssl-agent encryption-passwords generate\", or copy it from an Agent that has it", "fingerprint", keyshare.Short(fp))
+		return msg.Err.T("encpass.add.unknown", "the Organization has no Encryption password with the fingerprint {fingerprint}; generate one with \"sudo {agentCommand} encryption-passwords generate\", or copy it from an Agent that has it", "fingerprint", keyshare.Short(fp))
 	}
 	if match.Deactivated {
 		return msg.Err.T("encpass.add.deactivated", "\"{name}\" is deactivated in the web console, so no key is shared with it; reactivate it there first", "name", match.Name)

@@ -11,6 +11,7 @@ import (
 func TestApart(t *testing.T) {
 	t.Setenv("NOTIFY_SOCKET", "/run/systemd/notify")
 	t.Setenv("EASYSSL_LANG", "es")
+	t.Setenv("AGENT_LANG", "es")
 	t.Setenv("HTTPS_PROXY", "http://proxy:3128")
 	for _, c := range []struct{ name, pid1, marker, want string }{
 		{"systemd", "/usr/lib/systemd/systemd", "run/systemd/system/", "systemd-run --scope --description=easySSL Agent update -- /usr/local/bin/easyssl-agent update --auto"},
@@ -26,8 +27,8 @@ func TestApart(t *testing.T) {
 				t.Error("it shares the service's session")
 			}
 			env := strings.Join(cmd.Env, "\n")
-			if strings.Contains(env, "NOTIFY_SOCKET") || strings.Contains(env, "EASYSSL_LANG=es") ||
-				!slices.Contains(cmd.Env, "EASYSSL_LANG=en") || !slices.Contains(cmd.Env, "HTTPS_PROXY=http://proxy:3128") {
+			if strings.Contains(env, "NOTIFY_SOCKET") || strings.Contains(env, "_LANG=es") ||
+				!slices.Contains(cmd.Env, "AGENT_LANG=en") || !slices.Contains(cmd.Env, "HTTPS_PROXY=http://proxy:3128") {
 				t.Errorf("environment = %s", env)
 			}
 		})

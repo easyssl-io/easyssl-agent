@@ -1,11 +1,14 @@
 package msg
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 	"github.com/easyssl-io/easyssl-contract/l10n/l10ncheck"
 )
@@ -29,22 +32,20 @@ func TestResolve(t *testing.T) {
 		want             string
 		decided          bool
 	}{
-		// The installer's order.
 		{"the flag decides over everything", "en", "es", "es", spanishLocale, "en", true},
 		{"the flag takes a regional variant", "es-PE", "", "", noLocale, "es", true},
-		{"the variable is the default ahead of the saved language", "", "es", "en", noLocale, "es", false},
+		{"the first preferred language is ahead of the second", "", "es", "en", noLocale, "es", false},
 		{"an unsupported variable is ignored", "", "fr", "es", noLocale, "es", false},
 		{"the saved language is ahead of the locale", "", "", "en", spanishLocale, "en", false},
 		{"an unsupported saved language is ignored", "", "", "fr", spanishLocale, "es", false},
 		{"the locale is ahead of English", "", "", "", spanishLocale, "es", false},
 		{"LC_ALL outranks LANG", "", "", "", env(map[string]string{"LC_ALL": "C", "LANG": "es_PE.UTF-8"}), "en", false},
 		{"English is last", "", "", "", noLocale, "en", false},
-		// Every other command's order is the same one without the flag.
 		{"the variable overrides the saved language for one run", "", "en", "es", spanishLocale, "en", false},
 		{"a configuration with no language reads as the locale's", "", "", "", env(map[string]string{"LC_MESSAGES": "es_419"}), "es", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, decided, err := Resolve(c.flag, c.env, c.saved, c.getenv)
+			got, decided, err := Resolve(c.flag, []string{c.env, c.saved}, c.getenv)
 			if err != nil || got != c.want || decided != c.decided {
 				t.Fatalf("Resolve = %q, %v, %v; want %q, %v, nil", got, decided, err, c.want, c.decided)
 			}
@@ -52,7 +53,7 @@ func TestResolve(t *testing.T) {
 	}
 
 	t.Run("an unsupported flag is refused naming the supported ones", func(t *testing.T) {
-		_, decided, err := Resolve("fr", "es", "es", spanishLocale)
+		_, decided, err := Resolve("fr", []string{"es", "es"}, spanishLocale)
 		if err == nil || decided {
 			t.Fatalf("Resolve = decided %v, err %v; want an error", decided, err)
 		}
@@ -144,5 +145,34 @@ func TestErrorAsText(t *testing.T) {
 func TestLanguageHeadingIsReadableInEveryLanguage(t *testing.T) {
 	if got, want := LanguageHeading(), "Language / Idioma"; got != want {
 		t.Fatalf("LanguageHeading = %q, want %q", got, want)
+	}
+}
+
+// No text names the product or the command itself: a branded host would show
+// another company's name.
+func TestTextsFollowTheBrand(t *testing.T) {
+	brand.Use(brand.Names{Command: "gossl-agent", Product: "GoSSL CLM"})
+	t.Cleanup(func() { brand.Use(brand.Names{}) })
+	if got := T("test.brand", "{product}: sudo {agentCommand} status {x}", "x", "{product}"); got != "GoSSL CLM: sudo gossl-agent status {product}" {
+		t.Errorf("text = %q", got)
+	}
+	if got := T("test.brand", "{agentCommand}", "agentCommand", "other-agent"); got != "other-agent" {
+		t.Errorf("a message's own value lost: %q", got)
+	}
+	// Checking the translations checks the English too: TestCatalog holds both
+	// to the same placeholders.
+	body, err := fs.ReadFile(locales, "locales/es.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts map[string]any
+	if err := json.Unmarshal(body, &texts); err != nil {
+		t.Fatal(err)
+	}
+	for id, v := range texts {
+		text := fmt.Sprint(v)
+		if strings.Contains(strings.ToLower(text), "easyssl") {
+			t.Errorf("%s names easySSL: %q", id, text)
+		}
 	}
 }

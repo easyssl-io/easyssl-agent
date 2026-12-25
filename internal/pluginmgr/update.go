@@ -72,7 +72,7 @@ func (m *Manager) PlanUpdates(ctx context.Context, ids []string, goos, goarch st
 	}
 	for _, id := range ids {
 		if !slices.ContainsFunc(installed, func(i Installed) bool { return i.ID == id }) {
-			return nil, msg.Err.T("plugin.update.not_installed", "{plugin} is not installed on this host; install it with `easyssl-agent plugins install {plugin}`", "plugin", id)
+			return nil, msg.Err.T("plugin.update.not_installed", "{plugin} is not installed on this host; install it with `{agentCommand} plugins install {plugin}`", "plugin", id)
 		}
 	}
 	cat, err := m.catalog.Catalog(ctx)

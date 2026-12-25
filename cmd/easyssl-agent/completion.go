@@ -6,9 +6,9 @@ import (
 	"os"
 	"sort"
 
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/completion"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
-	"github.com/easyssl-io/easyssl-agent/internal/service"
 	"github.com/easyssl-io/easyssl-contract/l10n"
 )
 
@@ -61,7 +61,7 @@ func cmdComplete(words []string) {
 
 // cmdCompletion installs, removes or prints the shell completion.
 func cmdCompletion(args []string) error {
-	usage := msg.T("completion.usage", "usage: easyssl-agent config completion <install|remove|bash|zsh|fish>")
+	usage := msg.T("completion.usage", "usage: {agentCommand} config completion <install|remove|bash|zsh|fish>")
 	if done, err := groupHelp(usage, args); done {
 		return err
 	}
@@ -78,11 +78,11 @@ func cmdCompletion(args []string) error {
 			fmt.Println(msg.T("completion.removed", "✓ {path} deleted", "path", p))
 		}
 		if err == nil && len(removed) == 0 {
-			fmt.Println(msg.T("completion.none_installed", "No shell completion of easyssl-agent is installed on this host."))
+			fmt.Println(msg.T("completion.none_installed", "No shell completion of {agentCommand} is installed on this host."))
 		}
 		return err
 	case "bash", "zsh", "fish":
-		s, err := completion.Script(args[0], service.BinaryPath)
+		s, err := completion.Script(args[0], brand.BinaryPath())
 		if err != nil {
 			return err
 		}
@@ -96,7 +96,7 @@ func cmdCompletion(args []string) error {
 // installCompletion writes the completion for each shell present on this host
 // and says which files it wrote, or that no shell's completion was found.
 func installCompletion() error {
-	written, err := completion.Install("", service.BinaryPath)
+	written, err := completion.Install("", brand.BinaryPath())
 	for _, p := range written {
 		fmt.Println(msg.T("completion.installed", "✓ Shell completion installed: {path}", "path", p))
 	}
@@ -104,7 +104,7 @@ func installCompletion() error {
 		return msg.Err.T("completion.install_failed", "installing the shell completion: {err}", "err", err)
 	}
 	if len(written) == 0 {
-		fmt.Println(msg.T("completion.no_shell", "No shell completion found on this host (bash-completion, zsh or fish), so none was installed for easyssl-agent."))
+		fmt.Println(msg.T("completion.no_shell", "No shell completion found on this host (bash-completion, zsh or fish), so none was installed for {agentCommand}."))
 	}
 	return nil
 }
@@ -113,14 +113,14 @@ func installCompletion() error {
 // command and by the root check, which reads a help request with them.
 func completionInstallFlags() *flag.FlagSet {
 	return newFlagSet("config completion install",
-		msg.T("help.completion_install.usage", "usage: easyssl-agent config completion install"),
-		msg.T("help.completion_install.summary", "Installs tab completion of easyssl-agent for bash, zsh and fish, for each one whose completion is present on this host. It works from the next shell opened."))
+		msg.T("help.completion_install.usage", "usage: {agentCommand} config completion install"),
+		msg.T("help.completion_install.summary", "Installs tab completion of {agentCommand} for bash, zsh and fish, for each one whose completion is present on this host. It works from the next shell opened."))
 }
 
 // completionRemoveFlags is `completion remove`'s flags, shared by the command
 // and by the root check, which reads a help request with them.
 func completionRemoveFlags() *flag.FlagSet {
 	return newFlagSet("config completion remove",
-		msg.T("help.completion_remove.usage", "usage: easyssl-agent config completion remove"),
-		msg.T("help.completion_remove.summary", "Removes the tab completion of easyssl-agent installed on this host."))
+		msg.T("help.completion_remove.usage", "usage: {agentCommand} config completion remove"),
+		msg.T("help.completion_remove.summary", "Removes the tab completion of {agentCommand} installed on this host."))
 }

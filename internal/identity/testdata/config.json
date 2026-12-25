@@ -1,7 +1,8 @@
 {
   "serverUrl": "https://console.easyssl.io",
-  "organizationName": "Northwind",
   "organizationId": "org-northwindaaaaaa",
   "language": "es",
-  "autoUpdate": true
+  "autoUpdate": true,
+  "agentCommand": "northwind-agent",
+  "productName": "Northwind CLM"
 }

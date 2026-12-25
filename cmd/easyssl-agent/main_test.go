@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/flow"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
@@ -32,6 +33,35 @@ func TestPluginListLineShowsContractAndFullSHA256(t *testing.T) {
 	unobserved := pluginListLine(wire.PluginInventory{ID: "generic-cli", SHA256: digest, Unobserved: true})
 	if !strings.Contains(unobserved, "did not answer discover") || !strings.Contains(unobserved, digest) {
 		t.Fatalf("unobserved line = %q", unobserved)
+	}
+}
+
+// A reboot in the middle of a rename starts both services: the new one waits
+// for as long as the old one is installed, and only then.
+func TestOneAgentRunsAfterARenameCutShort(t *testing.T) {
+	for _, c := range []struct {
+		name, executable, configured string
+		installed, want              bool
+	}{
+		{"the new service, the old one still installed", "gossl-agent", "easyssl-agent", true, true},
+		{"the old service", "easyssl-agent", "easyssl-agent", true, false},
+		{"the new service, the old one gone", "gossl-agent", "easyssl-agent", false, false},
+		{"renamed", "gossl-agent", "gossl-agent", true, false},
+		{"a build under a name of its own", "", "easyssl-agent", true, false},
+	} {
+		if got := unfinishedRename(c.executable, c.configured, func() bool { return c.installed }); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	left := 3
+	if err := waitForRename(context.Background(), time.Millisecond, func() bool { left--; return left > 0 }); err != nil || left != 0 {
+		t.Errorf("it stopped waiting with %d left (%v)", left, err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	if err := waitForRename(ctx, time.Hour, func() bool { return true }); err == nil {
+		t.Error("a service told to stop went on to run")
 	}
 }
 

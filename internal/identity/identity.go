@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/easyssl-io/easyssl-agent/internal/atomicfile"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
+	"github.com/easyssl-io/easyssl-contract/wire"
 )
 
 // ConfigDir holds config.json and nothing else: what an administrator might
@@ -26,39 +28,58 @@ const (
 	StateDir  = "/var/lib/easyssl"
 )
 
-// Config is what the host keeps of its registration, beside the token: which
-// Server to talk to, and which Organization it joined, the latter only so an
-// offline `status` or `uninstall` can say where this host belongs. No Agent ID
-// and no name: the Server is the only namer of Agents, both are answered by any
-// authenticated call, and a reactivation token carries the identity a host
-// resumes.
+// Config is what the host keeps of its registration, beside the token: only
+// what it decides itself or needs when the Server cannot be reached. Anything
+// else the Server knows is asked for when needed, since a copy here goes stale:
+// the Agent's id and name, and the Organization's name, which any authenticated
+// call answers.
 type Config struct {
 	ServerURL string `json:"serverUrl"`
-	// OrganizationName and OrganizationID are the display name and public id
-	// of the Organization this host joined, learned at registration and
-	// refreshed on every check-in. Optional so an older config still loads.
-	OrganizationName string `json:"organizationName,omitempty"`
-	OrganizationID   string `json:"organizationId,omitempty"`
+	// OrganizationID is the public id of the Organization this host joined, so
+	// an `uninstall` that cannot reach the Server says where to deactivate the
+	// Agent. Optional so an older config still loads; a check-in fills it in.
+	OrganizationID string `json:"organizationId,omitempty"`
 	// Language is the base code of the language this host's commands speak, chosen
-	// in the installer's language step or with `easyssl-agent config language`. Only the
+	// in the installer's language step or with `config language`. Only the
 	// host holds it: the Server is never told. When absent it reads as the
 	// operating system locale's language, else English (msg.Resolve).
 	Language string `json:"language,omitempty"`
 	// AutoUpdate has this host update its Agent and Plugins every night, chosen
-	// in the installer or with `easyssl-agent config auto-update`. Only the host changes
+	// in the installer or with `config auto-update`. Only the host changes
 	// it. Absent reads as off, so an Agent installed before the installer asked
 	// stays as it was.
 	AutoUpdate bool `json:"autoUpdate,omitempty"`
+	// AgentCommand and ProductName are what this Agent is called here (package
+	// brand), as its installer said. Absent from a host no brand renamed, and
+	// changed only by running an installer again.
+	AgentCommand string `json:"agentCommand,omitempty"`
+	ProductName  string `json:"productName,omitempty"`
 }
 
-// Organization names the Organization for a message, in whatever detail the
-// config holds.
-func (c Config) Organization() string {
+// Brand is what the configuration says this host's Agent is called.
+func (c Config) Brand() brand.Names {
+	return brand.Names{Command: c.AgentCommand, Product: c.ProductName}
+}
+
+// SetBrand records n, leaving out easySSL's own names.
+func (c *Config) SetBrand(n brand.Names) {
+	c.AgentCommand, c.ProductName = "", ""
+	if n.Command != wire.DefaultAgentCommand {
+		c.AgentCommand = n.Command
+	}
+	if n.Product != wire.DefaultProductName {
+		c.ProductName = n.Product
+	}
+}
+
+// Organization names the Organization for a message: by the name the Server
+// answered, empty when it did not, and by its id.
+func (c Config) Organization(name string) string {
 	switch {
-	case c.OrganizationName != "" && c.OrganizationID != "":
-		return c.OrganizationName + " (" + c.OrganizationID + ")"
-	case c.OrganizationName != "":
-		return c.OrganizationName
+	case name != "" && c.OrganizationID != "":
+		return name + " (" + c.OrganizationID + ")"
+	case name != "":
+		return name
 	case c.OrganizationID != "":
 		return c.OrganizationID
 	default:

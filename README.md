@@ -78,11 +78,11 @@ It settles the language first (Language below), so everything after it is read
 in the language chosen, and then:
 
 1. Resolves the credential: the Organization registration key from `--registration-key` or
-   `EASYSSL_REGISTRATION_KEY`, or a reactivation token from `--reactivation-token` or
-   `EASYSSL_REACTIVATION_TOKEN`. When neither is set it prompts once, and either may
+   `REGISTRATION_KEY`, or a reactivation token from `--reactivation-token` or
+   `REACTIVATION_TOKEN`. When neither is set it prompts once, and either may
    be pasted: a token starts with `esrt_`, a key with `esrk_`.
 2. With a registration key, resolves the Agent's name: `--agent-name` or
-   `EASYSSL_AGENT_NAME` if given, otherwise the host's hostname offered as an editable
+   `AGENT_NAME` if given, otherwise the host's hostname offered as an editable
    default at the prompt. A reactivation token names an Agent that already has
    a name, so nothing is asked.
 3. Asks whether to update the Agent and its Plugins automatically (Automatic
@@ -91,10 +91,10 @@ in the language chosen, and then:
 4. Captures best-effort host diagnostics (hostname, OS, host type) and submits
    the registration. The Server names Agents: it mints the public id
    (`agnt-…`) and returns it with a one-time bearer token. The host persists
-   the Server URL in `/etc/easyssl/config.json` and the token in
-   `/var/lib/easyssl/agent.token`, both root-only (`0600`), and
-   neither the id nor the name: both are the Server's to say, and any
-   authenticated call answers them. The Server keeps only the token's hash.
+   the Server URL and the Organization's id in `/etc/easyssl/config.json` and
+   the token in `/var/lib/easyssl/agent.token`, both root-only (`0600`), and
+   neither the Agent's id and name nor the Organization's name: they are the
+   Server's to say, and any authenticated call answers them. The Server keeps only the token's hash.
 5. Installs and starts the service, which runs `run` to check in
    periodically, under whichever init system the host runs:
 
@@ -128,8 +128,12 @@ new one.
 The installer is served by the Server, so the usual one-liner is:
 
 ```
-curl -fsSL <server-url>/install | sudo EASYSSL_REGISTRATION_KEY=<key> bash
+curl -fsSL <server-url>/install | sudo REGISTRATION_KEY=<key> bash
 ```
+
+The variables had an `EASYSSL_` prefix before 0.3.1 (`EASYSSL_LANG` and
+`EASYSSL_PLUGINS` for `AGENT_LANG` and `AGENT_PLUGINS`). Those names still work,
+and win when both are set.
 
 The prompts still work in that form: the script arrives on stdin, so the Agent
 reads the operator from the controlling terminal (`/dev/tty`) instead. Where
@@ -138,15 +142,35 @@ never prompts (automatic updates are then on, unless `bash -s --
 --auto-update=false` says otherwise):
 
 ```
-curl -fsSL <server-url>/install | sudo EASYSSL_REGISTRATION_KEY=<key> EASYSSL_AGENT_NAME=web-01 bash
+curl -fsSL <server-url>/install | sudo REGISTRATION_KEY=<key> AGENT_NAME=web-01 bash
 ```
 
 A deactivated Agent's page in the web console generates the reactivation form
 of the same command, with a single-use token that expires after a day:
 
 ```
-curl -fsSL <server-url>/install | sudo EASYSSL_REACTIVATION_TOKEN=<token> bash
+curl -fsSL <server-url>/install | sudo REACTIVATION_TOKEN=<token> bash
 ```
+
+## Another name on the host
+
+The installer can carry the name and product of whoever offers easySSL to the
+host's owner. The same binary is then installed as, for example,
+`/usr/local/bin/gossl-agent` with a service of the same name, and its texts
+name that command and product. Everything else stays: the directories, the
+Server it talks to, and what this document says of `easyssl-agent`.
+
+- Both names are saved in `/etc/easyssl/config.json`. The command has up to 40
+  lowercase letters, digits and inner hyphens and ends in `-agent`.
+- The installer changes nothing when the host already has another program or
+  service with that name.
+- A host still has one Agent. Run on a host whose Agent belongs to another
+  brand, the installer changes nothing and prints the command that uninstalls
+  it.
+- When the brand itself changed its name, the installer offers to rename the
+  Agent, keeping its registration, keys and Plugins. The default is no, and
+  without a terminal it renames only with `bash -s -- --rename`. An update never
+  renames.
 
 ## Language
 
@@ -166,26 +190,26 @@ Language / Idioma
 
 The default is the first of these that names a supported language:
 
-1. `EASYSSL_LANG`, which the install command given by the web console carries,
+1. The language already saved on a host that is being re-registered.
+2. `AGENT_LANG`, which the install command given by the web console carries,
    set to the language its reader uses there.
-2. The language already saved on a host that is being re-registered.
 3. The operating system's locale: the first of `LC_ALL`, `LC_MESSAGES` and
    `LANG` that is set.
 4. English.
 
 `--lang <code>` decides without asking, and a code that is not supported is
 refused. Without a terminal (cloud-init, CI) nothing is asked and the default is
-taken. `EASYSSL_LANG` deliberately does not skip the step: every command the web
+taken. `AGENT_LANG` deliberately does not skip the step: every command the web
 console gives carries it, and the host's operator may read another language
 than whoever copied the command.
 
 The choice is saved as `language` in `/etc/easyssl/config.json` and every later
 command speaks it. `easyssl-agent config language` prints it and `sudo easyssl-agent
-config language <code>` changes it; re-running the installer asks again. `EASYSSL_LANG`
-overrides the saved language for one run:
+config language <code>` changes it; re-running the installer asks again. In every
+command but `register`, `AGENT_LANG` overrides the saved language for one run:
 
 ```
-sudo EASYSSL_LANG=en easyssl-agent status
+sudo AGENT_LANG=en easyssl-agent status
 ```
 
 A configuration with no language reads as the locale's, else English. A yes/no
@@ -251,10 +275,10 @@ moved certificates straight away.
 
 ## Checking state
 
-`status` prints what the host knows (Server URL, Organization, the Agent's
+`status` prints what the host knows (Server URL, the Organization's id, the Agent's
 version and the contract version it speaks, the service and whether it is
 running, whether a token is stored) and then asks the
-Server what this Agent actually is: its id and name, and `authorized`,
+Server what this Agent actually is: its id and name, the Organization's name, and `authorized`,
 `pending authorization`, or no longer registered because it was deactivated or
 removed there. A stored token proves only that one was issued once, so
 registration is never inferred locally, and the id and name are printed only

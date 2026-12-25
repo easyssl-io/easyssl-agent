@@ -56,6 +56,9 @@ they can verify what it does. Flag any of the following.
   that this Agent is still registered or authorized; that comes from the Server.
   A status read must not count as a check-in, or a stopped Agent can be made to
   look alive.
+- **The host stores only what it decides itself or needs when the Server cannot
+  be reached.** Everything else is asked for when needed, because a copy goes
+  stale: the Organization's name is the Server's, its id is kept.
 - **The two sides upgrade independently.** An installed Agent cannot be forced
   to update, so changes must tolerate a Server older or newer than this build.
 - **The Agent knows nothing about any one Plugin.** What a Plugin's software

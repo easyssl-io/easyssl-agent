@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+description='100% "Go" $SSL'\''s \n Agent'
+command=/usr/local/bin/gossl-agent
+command_args=run
+supervisor=supervise-daemon
+respawn_delay=10
+output_log=/var/log/gossl-agent.log
+error_log=/var/log/gossl-agent.log
+
+depend() {
+	use net
+}

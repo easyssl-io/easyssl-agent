@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/easyssl-io/easyssl-agent/internal/identity"
 	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 	"github.com/easyssl-io/easyssl-contract/wire"
 )
@@ -128,4 +129,18 @@ func TestWaitForAuthorizationReadsTheRegistrationAndNeverChecksIn(t *testing.T) 
 			t.Fatalf("the wait ran to the deadline instead of ending on the rejection: %v", err)
 		}
 	})
+}
+
+// The host stores the Organization's id alone, so `uninstall` names it as the
+// Server does now, and by its id when the Server does not answer.
+func TestOrganizationIsNamedByTheServer(t *testing.T) {
+	srv := httptest.NewServer((&registrationFake{states: []string{wire.AgentStatusActive}}).handler())
+	cfg := identity.Config{ServerURL: srv.URL, OrganizationID: "org-abc"}
+	if got := cfg.Organization(organizationName(t.Context(), cfg, "t")); got != "Acme (org-abc)" {
+		t.Errorf("with the Server = %q", got)
+	}
+	srv.Close()
+	if got := cfg.Organization(organizationName(t.Context(), cfg, "t")); got != "org-abc" {
+		t.Errorf("without the Server = %q", got)
+	}
 }
