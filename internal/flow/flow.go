@@ -244,8 +244,12 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 			"then run this installer again", "registered", cfg.ServerURL, "installer", opts.ServerURL)
 	}
 
-	fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
-		"server", cfg.ServerURL, "organization", cfg.Organization()))
+	if brand.Branded() {
+		fmt.Println(msg.T("reinstall.already_registered.branded", "This host is already registered in {organization}.", "organization", cfg.Organization()))
+	} else {
+		fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
+			"server", cfg.ServerURL, "organization", cfg.Organization()))
+	}
 
 	api, err := serverapi.New(cfg.ServerURL)
 	if err != nil {
@@ -366,6 +370,7 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	if err != nil {
 		return err
 	}
+	brand.Use(brand.Names{Command: brand.Command(), Product: opts.Product})
 	resp, err := register(ctx, api, key, reactivation, name, opts.ServerURL)
 	if err != nil {
 		return err
@@ -378,7 +383,6 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 		Language:         msg.Language(),
 		AutoUpdate:       autoUpdate,
 	}
-	brand.Use(brand.Names{Command: brand.Command(), Product: opts.Product})
 	cfg.SetBrand(brand.Current())
 	changingHost()
 	if err := identity.SaveConfig(cfg); err != nil {
@@ -387,7 +391,11 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	if err := identity.SaveToken(resp.AgentToken); err != nil {
 		return msg.Err.T("register.save_token", "saving the token: {err}", "err", err)
 	}
-	fmt.Println(msg.T("register.token_stored", "✓ Agent token stored in {path}", "path", identity.TokenPath()))
+	if brand.Branded() {
+		fmt.Println(msg.T("register.token_stored.branded", "✓ Agent token stored"))
+	} else {
+		fmt.Println(msg.T("register.token_stored", "✓ Agent token stored in {path}", "path", identity.TokenPath()))
+	}
 	// Registering again on a host whose Agent the Server let go: whichever brand
 	// that one was, this credential is the installer's.
 	if opts.AgentCommand != brand.Command() {
@@ -639,8 +647,7 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	if !installed {
 		fmt.Println(msg.T("uninstall.not_registered", "No Agent registration found on this host; removing any leftover files."))
 	} else {
-		fmt.Println(msg.T("uninstall.registered", "The {product} Agent on this host is registered with {server} in {organization}.",
-			"server", cfg.ServerURL, "organization", cfg.Organization()))
+		printRegisteredIn(cfg)
 	}
 
 	if installed {
@@ -674,7 +681,11 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	if err := identity.RemoveAll(); err != nil {
 		return msg.Err.T("uninstall.remove_state", "removing the config and the token: {err}", "err", err)
 	}
-	if hadState {
+	switch {
+	case !hadState:
+	case brand.Branded():
+		fmt.Println(msg.T("uninstall.state_removed.branded", "✓ configuration and token deleted"))
+	default:
 		fmt.Println(msg.T("uninstall.state_removed", "✓ {config} and {token} deleted", "config", identity.ConfigPath(), "token", identity.TokenPath()))
 	}
 
@@ -703,6 +714,15 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	offerPluginRemoval(t)
 	offerKeyRemoval(t)
 	return nil
+}
+
+func printRegisteredIn(cfg identity.Config) {
+	if brand.Branded() {
+		fmt.Println(msg.T("uninstall.registered.branded", "The {product} Agent on this host is registered in {organization}.", "organization", cfg.Organization()))
+		return
+	}
+	fmt.Println(msg.T("uninstall.registered", "The {product} Agent on this host is registered with {server} in {organization}.",
+		"server", cfg.ServerURL, "organization", cfg.Organization()))
 }
 
 // namedCertificates is how many Certificates a list names before the rest
@@ -762,7 +782,7 @@ func deactivateOnServer(ctx context.Context, cfg identity.Config, token string) 
 	api, err := serverapi.New(cfg.ServerURL)
 	if err != nil {
 		fmt.Printf("! %v\n", err)
-		fmt.Println(msg.T("uninstall.deactivate.bad_url.by_hand", "  The Server still accepts this host's token: deactivate this Agent from the web console at {server}", "server", cfg.ServerURL))
+		fmt.Println(msg.T("uninstall.deactivate.bad_url.by_hand", "  The Server still accepts this host's token: deactivate this Agent from the web console"))
 		return
 	}
 	host, _ := os.Hostname()
@@ -773,7 +793,7 @@ func deactivateOnServer(ctx context.Context, cfg identity.Config, token string) 
 		fmt.Println(msg.T("uninstall.deactivate.already", "✓ the Server no longer accepts this token (the Agent was already deactivated or removed)"))
 	default:
 		fmt.Println(msg.T("uninstall.deactivate.unreachable", "! could not reach {server}: {err}\n"+
-			"  The Server still accepts this host's token: deactivate this Agent from the web console at {server}\n"+
+			"  The Server still accepts this host's token: deactivate this Agent from the web console\n"+
 			"  (Organization {organization}, host {host}), which is where the Agents are listed.",
 			"server", cfg.ServerURL, "err", err, "organization", cfg.Organization(), "host", host))
 	}
@@ -973,9 +993,14 @@ func confirmName(t *terminal, fromFlag, proposed, hostname string) (string, erro
 func register(ctx context.Context, api *serverapi.Client, key, reactivation, name, serverURL string) (wire.RegistrationResponse, error) {
 	diag := hostinfo.Collect()
 	fmt.Println(msg.T("register.host", "✓ host  {os} · {type}", "os", diag.OS, "type", diag.HostType))
-	if reactivation != "" {
+	switch {
+	case brand.Branded() && reactivation != "":
+		fmt.Println(msg.T("register.submitting_reactivation.branded", "→ submitting reactivation"))
+	case brand.Branded():
+		fmt.Println(msg.T("register.submitting.branded", "→ submitting registration"))
+	case reactivation != "":
 		fmt.Println(msg.T("register.submitting_reactivation", "→ submitting reactivation to {server}", "server", serverURL))
-	} else {
+	default:
 		fmt.Println(msg.T("register.submitting", "→ submitting registration to {server}", "server", serverURL))
 	}
 

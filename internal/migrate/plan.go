@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/easyssl-io/easyssl-agent/internal/acmeclients"
+	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/msg"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginmgr"
 	"github.com/easyssl-io/easyssl-agent/internal/pluginstop"
@@ -812,6 +813,10 @@ func (s *session) report(ctx context.Context) {
 	server, err := s.opts.Report(ctx)
 	if err != nil {
 		s.say(msg.T("migrate.report.failed", "The new inventory was not reported yet ({err}); the Agent service reports it on its next check-in.", "err", err))
+		return
+	}
+	if brand.Branded() {
+		s.say(msg.T("migrate.report.done.branded", "✓ Reported the new inventory to the Server."))
 		return
 	}
 	s.say(msg.T("migrate.report.done", "✓ Reported the new inventory to {server}.", "server", server))

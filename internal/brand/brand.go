@@ -33,6 +33,12 @@ func Use(n Names) {
 
 func Current() Names { return *active.Load() }
 
+// Branded reports whether the names are not easySSL's own, so a text leaves
+// out what would name easySSL: its Server's address, its directories.
+func Branded() bool {
+	return Current() != Names{Command: wire.DefaultAgentCommand, Product: wire.DefaultProductName}
+}
+
 // Command is what a person types to run the Agent.
 func Command() string { return Current().Command }
 

@@ -951,6 +951,9 @@ func cmdPluginInstall(ctx context.Context, args []string) error {
 		reportErr = err
 	}
 	reported := msg.T("plugin.install.reported", "reported   to {server}", "server", cfg.ServerURL)
+	if brand.Branded() {
+		reported = msg.T("plugin.install.reported.branded", "reported   to the Server")
+	}
 	if reportErr != nil {
 		reported = msg.T("plugin.install.not_reported", "reported   not yet ({err}); the service reports on its next check-in", "err", reportErr)
 	}

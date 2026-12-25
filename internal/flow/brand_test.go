@@ -1,11 +1,16 @@
 package flow
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/easyssl-io/easyssl-agent/internal/brand"
 	"github.com/easyssl-io/easyssl-agent/internal/identity"
+	"github.com/easyssl-io/easyssl-agent/internal/serverapi"
 )
 
 func TestCompareBrands(t *testing.T) {
@@ -60,4 +65,58 @@ func TestInstallPathRefusesWhatIsNotACommand(t *testing.T) {
 			t.Errorf("%q goes to %q", command, path)
 		}
 	}
+}
+
+// What registering and uninstalling print names easySSL's Server only on a
+// host that no brand renamed.
+func TestBrandedOutputLeavesTheServerOut(t *testing.T) {
+	t.Cleanup(func() { brand.Use(brand.Names{}) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"agentToken":"t","agentId":"agnt-aaaaaaaaaaaaaa","status":"pending"}`))
+	}))
+	t.Cleanup(srv.Close)
+	api, err := serverapi.New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		names brand.Names
+		shown bool
+	}{{brand.Names{}, true}, {brand.Names{Product: "GoSSL CLM"}, false}} {
+		brand.Use(tt.names)
+		for name, print := range map[string]func(){
+			"register":   func() { _, err = register(t.Context(), api, "k", "", "web01", srv.URL) },
+			"reactivate": func() { _, err = register(t.Context(), api, "", "r", "", srv.URL) },
+			"uninstall":  func() { printRegisteredIn(identity.Config{ServerURL: srv.URL}) },
+		} {
+			out := printed(t, print)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out, srv.URL) != tt.shown {
+				t.Errorf("%s under %+v prints %q", name, brand.Current(), out)
+			}
+		}
+	}
+}
+
+// printed is what f writes to the standard output.
+func printed(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = stdout }()
+	f()
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
