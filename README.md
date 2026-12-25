@@ -91,10 +91,10 @@ in the language chosen, and then:
 4. Captures best-effort host diagnostics (hostname, OS, host type) and submits
    the registration. The Server names Agents: it mints the public id
    (`agnt-…`) and returns it with a one-time bearer token. The host persists
-   the Server URL in `/etc/easyssl/config.json` and the token in
-   `/var/lib/easyssl/agent.token`, both root-only (`0600`), and
-   neither the id nor the name: both are the Server's to say, and any
-   authenticated call answers them. The Server keeps only the token's hash.
+   the Server URL and the Organization's id in `/etc/easyssl/config.json` and
+   the token in `/var/lib/easyssl/agent.token`, both root-only (`0600`), and
+   neither the Agent's id and name nor the Organization's name: they are the
+   Server's to say, and any authenticated call answers them. The Server keeps only the token's hash.
 5. Installs and starts the service, which runs `run` to check in
    periodically, under whichever init system the host runs:
 
@@ -275,10 +275,10 @@ moved certificates straight away.
 
 ## Checking state
 
-`status` prints what the host knows (Server URL, Organization, the Agent's
+`status` prints what the host knows (Server URL, the Organization's id, the Agent's
 version and the contract version it speaks, the service and whether it is
 running, whether a token is stored) and then asks the
-Server what this Agent actually is: its id and name, and `authorized`,
+Server what this Agent actually is: its id and name, the Organization's name, and `authorized`,
 `pending authorization`, or no longer registered because it was deactivated or
 removed there. A stored token proves only that one was issued once, so
 registration is never inferred locally, and the id and name are printed only

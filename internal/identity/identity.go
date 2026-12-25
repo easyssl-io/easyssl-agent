@@ -28,19 +28,17 @@ const (
 	StateDir  = "/var/lib/easyssl"
 )
 
-// Config is what the host keeps of its registration, beside the token: which
-// Server to talk to, and which Organization it joined, the latter only so an
-// offline `status` or `uninstall` can say where this host belongs. No Agent ID
-// and no name: the Server is the only namer of Agents, both are answered by any
-// authenticated call, and a reactivation token carries the identity a host
-// resumes.
+// Config is what the host keeps of its registration, beside the token: only
+// what it decides itself or needs when the Server cannot be reached. Anything
+// else the Server knows is asked for when needed, since a copy here goes stale:
+// the Agent's id and name, and the Organization's name, which any authenticated
+// call answers.
 type Config struct {
 	ServerURL string `json:"serverUrl"`
-	// OrganizationName and OrganizationID are the display name and public id
-	// of the Organization this host joined, learned at registration and
-	// refreshed on every check-in. Optional so an older config still loads.
-	OrganizationName string `json:"organizationName,omitempty"`
-	OrganizationID   string `json:"organizationId,omitempty"`
+	// OrganizationID is the public id of the Organization this host joined, so
+	// an `uninstall` that cannot reach the Server says where to deactivate the
+	// Agent. Optional so an older config still loads; a check-in fills it in.
+	OrganizationID string `json:"organizationId,omitempty"`
 	// Language is the base code of the language this host's commands speak, chosen
 	// in the installer's language step or with `config language`. Only the
 	// host holds it: the Server is never told. When absent it reads as the
@@ -74,14 +72,14 @@ func (c *Config) SetBrand(n brand.Names) {
 	}
 }
 
-// Organization names the Organization for a message, in whatever detail the
-// config holds.
-func (c Config) Organization() string {
+// Organization names the Organization for a message: by the name the Server
+// answered, empty when it did not, and by its id.
+func (c Config) Organization(name string) string {
 	switch {
-	case c.OrganizationName != "" && c.OrganizationID != "":
-		return c.OrganizationName + " (" + c.OrganizationID + ")"
-	case c.OrganizationName != "":
-		return c.OrganizationName
+	case name != "" && c.OrganizationID != "":
+		return name + " (" + c.OrganizationID + ")"
+	case name != "":
+		return name
 	case c.OrganizationID != "":
 		return c.OrganizationID
 	default:

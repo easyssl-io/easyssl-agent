@@ -89,7 +89,7 @@ func TestBrandedOutputLeavesTheServerOut(t *testing.T) {
 		for name, print := range map[string]func(){
 			"register":   func() { _, err = register(t.Context(), api, "k", "", "web01", srv.URL) },
 			"reactivate": func() { _, err = register(t.Context(), api, "", "r", "", srv.URL) },
-			"uninstall":  func() { printRegisteredIn(identity.Config{ServerURL: srv.URL}) },
+			"uninstall":  func() { printRegisteredIn(identity.Config{ServerURL: srv.URL}, "Acme") },
 		} {
 			out := printed(t, print)
 			if err != nil {

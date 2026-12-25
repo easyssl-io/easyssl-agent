@@ -555,16 +555,9 @@ func cmdRun(ctx context.Context, args []string) error {
 				sdnotify.Status("Checking in.")
 				removedSince = time.Time{}
 			}
-			// A rename in the web console reaches the host here rather than
-			// waiting for a re-registration that may never happen.
-			if (resp.OrganizationName != "" && resp.OrganizationName != cfg.OrganizationName) ||
-				(resp.OrganizationID != "" && resp.OrganizationID != cfg.OrganizationID) {
-				if resp.OrganizationName != "" {
-					cfg.OrganizationName = resp.OrganizationName
-				}
-				if resp.OrganizationID != "" {
-					cfg.OrganizationID = resp.OrganizationID
-				}
+			// The host holds none when the registration's answer left it out.
+			if resp.OrganizationID != "" && resp.OrganizationID != cfg.OrganizationID {
+				cfg.OrganizationID = resp.OrganizationID
 				// The language or automatic updates may have been changed on the
 				// host since this service read the configuration, and writing the
 				// copy held here would undo that.
@@ -572,7 +565,7 @@ func cmdRun(ctx context.Context, args []string) error {
 					cfg.Language, cfg.AutoUpdate = current.Language, current.AutoUpdate
 				}
 				if err := identity.SaveConfig(cfg); err != nil {
-					logger.Warn("could not record the Organization name", "err", err)
+					logger.Warn("could not record the Organization", "err", err)
 				}
 			}
 			poll = resp.NextPollSeconds
@@ -781,8 +774,8 @@ func cmdStatus(args []string) error {
 	line(msg.T("status.label.version", "version"), buildinfo.Version)
 	line(msg.T("status.label.contract", "contract"), wire.ContractVersion)
 	line(msg.T("status.label.server", "Server"), cfg.ServerURL)
-	if cfg.OrganizationName != "" || cfg.OrganizationID != "" {
-		line(msg.T("status.label.organization", "Organization"), cfg.Organization())
+	if reg.OrganizationName != "" || cfg.OrganizationID != "" {
+		line(msg.T("status.label.organization", "Organization"), cfg.Organization(reg.OrganizationName))
 	}
 	// The state is the init system's own word for it, shown as it gave it.
 	line(msg.T("status.label.service", "service"), fmt.Sprintf("%s (%s)", serviceName, service.State()))

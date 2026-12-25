@@ -244,13 +244,6 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 			"then run this installer again", "registered", cfg.ServerURL, "installer", opts.ServerURL)
 	}
 
-	if brand.Branded() {
-		fmt.Println(msg.T("reinstall.already_registered.branded", "This host is already registered in {organization}.", "organization", cfg.Organization()))
-	} else {
-		fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
-			"server", cfg.ServerURL, "organization", cfg.Organization()))
-	}
-
 	api, err := serverapi.New(cfg.ServerURL)
 	if err != nil {
 		return err
@@ -260,6 +253,13 @@ func reinstall(ctx context.Context, t *terminal, opts Options, cfg identity.Conf
 		return err
 	}
 	resp, cerr := api.Checkin(ctx, token, CheckinBody(""))
+	organization := cfg.Organization(resp.OrganizationName)
+	if brand.Branded() {
+		fmt.Println(msg.T("reinstall.already_registered.branded", "This host is already registered in {organization}.", "organization", organization))
+	} else {
+		fmt.Println(msg.T("reinstall.already_registered", "This host is already registered on {server} in {organization}.",
+			"server", cfg.ServerURL, "organization", organization))
+	}
 	brands := unknownBrand
 	if cerr == nil {
 		brands = compareBrands(brand.Command(), opts.AgentCommand, resp.AgentCommand)
@@ -377,11 +377,10 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	}
 
 	cfg := identity.Config{
-		ServerURL:        serverapi.NormalizeURL(opts.ServerURL),
-		OrganizationName: resp.OrganizationName,
-		OrganizationID:   resp.OrganizationID,
-		Language:         msg.Language(),
-		AutoUpdate:       autoUpdate,
+		ServerURL:      serverapi.NormalizeURL(opts.ServerURL),
+		OrganizationID: resp.OrganizationID,
+		Language:       msg.Language(),
+		AutoUpdate:     autoUpdate,
 	}
 	cfg.SetBrand(brand.Current())
 	changingHost()
@@ -414,7 +413,7 @@ func freshRegister(ctx context.Context, t *terminal, opts Options) error {
 	if resp.Status == wire.AgentStatusActive {
 		fmt.Println()
 		fmt.Println(msg.T("register.reactivated", "✓ Reactivated as {name} ({id}), ACTIVE in {organization}.",
-			"name", resp.DisplayName, "id", resp.AgentID, "organization", cfg.Organization()))
+			"name", resp.DisplayName, "id", resp.AgentID, "organization", cfg.Organization(resp.OrganizationName)))
 		fmt.Println(msg.T("register.reactivated.manage", "  manage:  {command}", "command", statusHint()))
 		offerRequiredPlugins(ctx, t, api, resp.AgentToken, resp.RequiredPlugins)
 		printNoPluginHint()
@@ -563,10 +562,9 @@ func awaitAuthorization(ctx context.Context, api *serverapi.Client, name, token 
 	// The Organization is named here because this is the moment it becomes
 	// true, and the installer's output is what the operator keeps.
 	if organization != "" {
-		rememberOrganization(organization, organizationID)
-		cfg, _ := identity.LoadConfig()
+		joined := identity.Config{OrganizationID: organizationID}
 		fmt.Println()
-		fmt.Println(msg.T("register.authorized_in", "✓ {name} was authorized and is now ACTIVE in {organization}.", "name", name, "organization", cfg.Organization()))
+		fmt.Println(msg.T("register.authorized_in", "✓ {name} was authorized and is now ACTIVE in {organization}.", "name", name, "organization", joined.Organization(organization)))
 	} else {
 		fmt.Println()
 		fmt.Println(msg.T("register.authorized", "✓ {name} was authorized and is now ACTIVE.", "name", name))
@@ -596,21 +594,6 @@ func noPluginHint(list func() ([]pluginmgr.Installed, error), getenv func(string
 		return ""
 	}
 	return msg.T("register.no_plugin", "No Plugin is installed on this host, and the Agent finds and updates Certificates only through one.\n  see them:    sudo {agentCommand} plugins catalog\n  install one: sudo {agentCommand} plugins install <name>")
-}
-
-// rememberOrganization records a name learned after the config was written,
-// since registration answers before the Agent is authorized. Best effort, since
-// the name is only ever a message.
-func rememberOrganization(organization, organizationID string) {
-	cfg, err := identity.LoadConfig()
-	if err != nil || (cfg.OrganizationName == organization && cfg.OrganizationID == organizationID) {
-		return
-	}
-	cfg.OrganizationName = organization
-	if organizationID != "" {
-		cfg.OrganizationID = organizationID
-	}
-	_ = identity.SaveConfig(cfg)
 }
 
 func authorizationInstructions(marketplaceURL string) string {
@@ -646,11 +629,12 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	installed := cfgErr == nil && tokenErr == nil
 	if !installed {
 		fmt.Println(msg.T("uninstall.not_registered", "No Agent registration found on this host; removing any leftover files."))
-	} else {
-		printRegisteredIn(cfg)
 	}
 
+	organization := cfg.Organization("")
 	if installed {
+		organization = cfg.Organization(organizationName(ctx, cfg, token))
+		printRegisteredIn(cfg, organization)
 		warnCertificates(ctx, os.Stdout, cfg, token)
 	}
 
@@ -658,7 +642,7 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	if t != nil {
 		defer t.close()
 	}
-	if !assumeYes && !confirmUninstall(t, installed, cfg.Organization()) {
+	if !assumeYes && !confirmUninstall(t, installed, organization) {
 		// An error, so a script that reached the prompt does not read an
 		// uninstall that never happened as done.
 		return msg.Err.T("uninstall.aborted", "Aborted; nothing was changed.")
@@ -666,7 +650,7 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 
 	// Deactivate first, while the token still exists on disk.
 	if installed {
-		deactivateOnServer(ctx, cfg, token)
+		deactivateOnServer(ctx, cfg, token, organization)
 	}
 
 	hadUnit, hadState := service.Installed(), exists(identity.ConfigPath()) || exists(identity.TokenPath())
@@ -716,13 +700,29 @@ func Uninstall(ctx context.Context, assumeYes bool) error {
 	return nil
 }
 
-func printRegisteredIn(cfg identity.Config) {
+// organizationName asks the Server what the Organization is called now, empty
+// when it does not say: it is only for a message, so it is not waited for long.
+func organizationName(ctx context.Context, cfg identity.Config, token string) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	api, err := serverapi.New(cfg.ServerURL)
+	if err != nil {
+		return ""
+	}
+	resp, err := api.RegistrationStatus(ctx, token)
+	if err != nil {
+		return ""
+	}
+	return resp.OrganizationName
+}
+
+func printRegisteredIn(cfg identity.Config, organization string) {
 	if brand.Branded() {
-		fmt.Println(msg.T("uninstall.registered.branded", "The {product} Agent on this host is registered in {organization}.", "organization", cfg.Organization()))
+		fmt.Println(msg.T("uninstall.registered.branded", "The {product} Agent on this host is registered in {organization}.", "organization", organization))
 		return
 	}
 	fmt.Println(msg.T("uninstall.registered", "The {product} Agent on this host is registered with {server} in {organization}.",
-		"server", cfg.ServerURL, "organization", cfg.Organization()))
+		"server", cfg.ServerURL, "organization", organization))
 }
 
 // namedCertificates is how many Certificates a list names before the rest
@@ -778,7 +778,7 @@ func printCertificates(w io.Writer, certificates []wire.CertificateName) {
 // reported in words, because what the operator does next depends on it: a
 // deactivated Agent needs nothing, and one the Server still accepts has to be
 // deactivated from the web console by hand.
-func deactivateOnServer(ctx context.Context, cfg identity.Config, token string) {
+func deactivateOnServer(ctx context.Context, cfg identity.Config, token, organization string) {
 	api, err := serverapi.New(cfg.ServerURL)
 	if err != nil {
 		fmt.Printf("! %v\n", err)
@@ -788,14 +788,14 @@ func deactivateOnServer(ctx context.Context, cfg identity.Config, token string) 
 	host, _ := os.Hostname()
 	switch err := api.Unregister(ctx, token); {
 	case err == nil:
-		fmt.Println(msg.T("uninstall.deactivate.done", "✓ deactivated in {organization}; its Targets are kept, and the web console can reactivate it on this or another host", "organization", cfg.Organization()))
+		fmt.Println(msg.T("uninstall.deactivate.done", "✓ deactivated in {organization}; its Targets are kept, and the web console can reactivate it on this or another host", "organization", organization))
 	case isUnknownToken(err):
 		fmt.Println(msg.T("uninstall.deactivate.already", "✓ the Server no longer accepts this token (the Agent was already deactivated or removed)"))
 	default:
 		fmt.Println(msg.T("uninstall.deactivate.unreachable", "! could not reach {server}: {err}\n"+
 			"  The Server still accepts this host's token: deactivate this Agent from the web console\n"+
 			"  (Organization {organization}, host {host}), which is where the Agents are listed.",
-			"server", cfg.ServerURL, "err", err, "organization", cfg.Organization(), "host", host))
+			"server", cfg.ServerURL, "err", err, "organization", organization, "host", host))
 	}
 }
 
