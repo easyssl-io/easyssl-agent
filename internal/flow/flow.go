@@ -503,7 +503,8 @@ func offerRequiredPlugins(ctx context.Context, t *terminal, api *serverapi.Clien
 		fmt.Println(msg.T("register.plugins.install_later", "Install them later with:  sudo {agentCommand} plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}
-	if !msg.Yes(t.prompt(msg.T("register.plugins.confirm", "Install them now? [y/N]: "))) {
+	// Enter installs, and a closed input, which is no answer, does not.
+	if answer, ok := t.ask(msg.T("register.plugins.confirm", "Install them now? [Y/n]: ")); !ok || answer != "" && !msg.Yes(answer) {
 		fmt.Println(msg.T("register.plugins.declined", "Not installed. Later:  sudo {agentCommand} plugins install {plugins}", "plugins", strings.Join(missing, " ")))
 		return
 	}

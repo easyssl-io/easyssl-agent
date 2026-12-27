@@ -297,3 +297,18 @@ func TestUpdateAutoIsHidden(t *testing.T) {
 		t.Errorf("--auto = %v, %v", *auto, err)
 	}
 }
+
+// Enter agrees only where the question says so, and a closed input never does.
+func TestAgreed(t *testing.T) {
+	for _, c := range []struct {
+		typed             string
+		byDefault, answer bool
+	}{
+		{"\n", true, true}, {"\n", false, false}, {"y\n", true, true}, {"y\n", false, true},
+		{"n\n", true, false}, {"what\n", true, false}, {"", true, false}, {"", false, false},
+	} {
+		if got := agreed("", strings.NewReader(c.typed), c.byDefault); got != c.answer {
+			t.Errorf("agreed(%q, %v) = %v, want %v", c.typed, c.byDefault, got, c.answer)
+		}
+	}
+}
