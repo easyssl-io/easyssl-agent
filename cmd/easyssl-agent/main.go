@@ -956,7 +956,7 @@ func cmdPluginInstall(ctx context.Context, args []string) error {
 				"boundary, and it answers whether the artifact is the one {product} published, "+
 				"not what it can do.\n",
 			"plugins", strings.Join(names, ", ")))
-		if !confirm(msg.T("plugin.install.confirm", "Install and run it with those privileges? [y/N] ")) {
+		if !confirmByDefault(msg.T("plugin.install.confirm", "Install and run it with those privileges? [Y/n] ")) {
 			// An error, so a script that reached the prompt without --yes does not
 			// read "nothing installed" as success.
 			return msg.Err.T("plugin.install.declined", "Nothing installed.")
@@ -1014,16 +1014,29 @@ func printInstalled(out []pluginmgr.Installed, reported string) {
 }
 
 // confirm asks a yes/no question on the terminal; the question carries its
-// own hint, `[y/N]` in English. A closed stdin answers no: a non-interactive
-// run that reached this prompt did not mean to install. Read through
-// termio.ReadLine, so Ctrl+C ends the command here as at every other prompt.
+// own hint, `[y/N]` in English.
 func confirm(question string) bool {
+	return agreed(question, os.Stdin, false)
+}
+
+// confirmByDefault is confirm for a question whose empty answer is yes, `[Y/n]`:
+// what it asks is what the command was typed for. Only on a terminal, where the
+// empty answer is somebody pressing Enter and not a blank line of a script.
+func confirmByDefault(question string) bool {
+	fi, err := os.Stdin.Stat()
+	return agreed(question, os.Stdin, err == nil && fi.Mode()&os.ModeCharDevice != 0)
+}
+
+// agreed asks a question and reads the answer. A closed input is no: a
+// non-interactive run that reached a prompt agreed to nothing. Read through
+// termio.ReadLine, so Ctrl+C ends the command here as at every other prompt.
+func agreed(question string, in io.Reader, emptyIsYes bool) bool {
 	fmt.Fprint(os.Stderr, question)
-	line, err := termio.ReadLine(bufio.NewReader(os.Stdin))
+	line, err := termio.ReadLine(bufio.NewReader(in))
 	if err != nil {
-		return false // no answer is not an answer of yes
+		return false
 	}
-	return msg.Yes(line)
+	return msg.Yes(line) || emptyIsYes && strings.TrimSpace(line) == ""
 }
 
 // cmdPluginCatalog lists what the Marketplace offers for this host, so a Plugin

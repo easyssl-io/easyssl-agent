@@ -3,6 +3,13 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.3.2
+
+Built against `easyssl-contract` 0.2.10. Pressing Enter at the question
+`plugins install` asks now installs, and so does the question about the Plugins
+a reactivated host lacks. Without a terminal nothing is installed unless `--yes`
+is given, as before.
+
 ## 0.3.1
 
 Built against `easyssl-contract` 0.2.10. The installer can install the Agent
