@@ -544,6 +544,12 @@ func cmdRun(ctx context.Context, args []string) error {
 		wire.CommandRetrieveEncryptedKey: sharing.Retrieve(api, token, logger),
 	})
 
+	return checkInLoop(ctx, cfg, token, api, plugins, runner, logger)
+}
+
+// checkInLoop checks in until ctx ends, and has runner do what the Server asks
+// for beside it. It returns once no command is running.
+func checkInLoop(ctx context.Context, cfg identity.Config, token string, api *serverapi.Client, plugins *pluginmgr.Manager, runner *commands.Runner, logger *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var streaming sync.Once
@@ -630,7 +636,7 @@ func cmdRun(ctx context.Context, args []string) error {
 				// 401s.
 				streaming.Do(func() { go streamCommands(ctx, api, token, runner, logger) })
 				if shouldReconcile(resp) {
-					runner.Reconcile(ctx)
+					runner.ReconcileApart(ctx)
 				}
 			}
 		} else if isContractUnsupported(err) {
@@ -678,6 +684,9 @@ func cmdRun(ctx context.Context, args []string) error {
 		}
 		select {
 		case <-ctx.Done():
+			// A Plugin asked to stop puts back what it changed, and this process
+			// ending would leave it halfway. Never released: nothing starts after.
+			runner.Hold()
 			return nil
 		case <-time.After(time.Duration(poll) * time.Second):
 		}

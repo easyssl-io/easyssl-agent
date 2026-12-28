@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/easyssl-io/easyssl-contract/wire"
 )
@@ -42,6 +43,9 @@ type Runner struct {
 
 	mu      sync.Mutex
 	running map[string]bool // command ids in flight, so a nudge racing the timer acts once
+
+	// apart is set while ReconcileApart works through a batch.
+	apart atomic.Bool
 
 	// hold is read-locked by every command running, and locked by Hold.
 	hold sync.RWMutex
@@ -79,14 +83,28 @@ func (r *Runner) Reconcile(ctx context.Context) {
 	}
 }
 
+// ReconcileApart is Reconcile without waiting for it: installing takes as long
+// as the Plugin does, and an Agent that stopped checking in meanwhile would
+// read as offline. One batch at a time: called during another it does nothing,
+// and what that batch did not fetch is for the next check-in, which calls again
+// while anything is outstanding.
+func (r *Runner) ReconcileApart(ctx context.Context) {
+	if !r.apart.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer r.apart.Store(false)
+		r.Reconcile(ctx)
+	}()
+}
+
 // runOne executes a single command and reports the outcome. The handler records
 // its result on the referenced resource and only then is the command acked. An
 // Agent that dies in between leaves the command outstanding, so it runs again
 // on the next fetch against work already recorded, which is why a handler has
 // to tolerate running twice.
 func (r *Runner) runOne(ctx context.Context, cmd wire.Command) {
-	// Never waited for: the check-in loop calls this, and an Agent that waited
-	// here would read as offline.
+	// Never waited for: what is held stays outstanding, as Hold says.
 	if !r.hold.TryRLock() {
 		return
 	}

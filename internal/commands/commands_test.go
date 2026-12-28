@@ -105,3 +105,42 @@ func TestHoldLeavesCommandsOutstanding(t *testing.T) {
 		t.Fatal("the command did not run once released")
 	}
 }
+
+// ReconcileApart returns while its batch runs and starts no second one beside
+// it; once it ends, the next call starts another.
+func TestReconcileApartRunsOneBatchAtATime(t *testing.T) {
+	srv := &countingServer{fetched: make(chan struct{}, 8), answer: make(chan struct{})}
+	r := NewRunner(srv, "tok", slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	r.ReconcileApart(context.Background())
+	<-srv.fetched
+	r.ReconcileApart(context.Background())
+	select {
+	case <-srv.fetched:
+		t.Fatal("a second batch started beside the first")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(srv.answer)
+	for deadline := time.Now().Add(5 * time.Second); r.apart.Load(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the batch did not end")
+		}
+	}
+	r.ReconcileApart(context.Background())
+	select {
+	case <-srv.fetched:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no batch started once the first ended")
+	}
+}
+
+// countingServer says when a fetch arrives, and answers it with no command once
+// answer is closed.
+type countingServer struct{ fetched, answer chan struct{} }
+
+func (c *countingServer) PendingCommands(context.Context, string) ([]wire.Command, error) {
+	c.fetched <- struct{}{}
+	<-c.answer
+	return nil, nil
+}
+
+func (c *countingServer) AckCommand(context.Context, string, string, string) error { return nil }

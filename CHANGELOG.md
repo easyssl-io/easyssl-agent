@@ -3,6 +3,14 @@
 Every release of the easySSL Agent, newest first. `scripts/release.sh` tags
 no version this file has no entry for.
 
+## 0.3.3
+
+Built against `easyssl-contract` 0.2.10. The Agent keeps checking in while it
+installs Certificates, however long that takes, so a host with many of them no
+longer reads as Offline meanwhile. Stopping the service waits for an
+installation under way, which is asked to stop and put back what it changed, as
+before.
+
 ## 0.3.2
 
 Built against `easyssl-contract` 0.2.10. Pressing Enter at the question
